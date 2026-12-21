@@ -12,6 +12,9 @@ import typer
 import yaml
 from pydantic import ValidationError
 
+from bfbt.multifactor_cli import app as multifactor_app
+from bfbt.prediction.cli import app as prediction_app
+
 from bfbt.application.run import RunExecutionError, execute_formal_run
 from bfbt.application.data_prepare import DataPreparationService, inspect_job
 from bfbt.artifacts.environment import EnvironmentError
@@ -153,6 +156,14 @@ app.add_typer(backtest_app, name="backtest")
 app.add_typer(performance_app, name="performance")
 app.add_typer(showcase_app, name="showcase")
 app.add_typer(agent_app, name="agent")
+research_app.add_typer(multifactor_app, name="multifactor")
+research_app.add_typer(prediction_app, name="prediction")
+agent_app.add_typer(prediction_app, name="prediction")
+from bfbt.matrix_storage_cli import app as matrix_storage_app
+research_app.add_typer(matrix_storage_app,name="matrix-storage")
+from bfbt.strategy_cli import app as strategy_research_app
+research_app.add_typer(strategy_research_app, name="strategy")
+agent_app.add_typer(strategy_research_app, name="strategy")
 
 PathOption = Annotated[Path | None, typer.Option()]
 
@@ -473,13 +484,14 @@ def matrix_research_run(
         str, typer.Option(help="Exact dataset/market content identity.")
     ],
     backtest_config: Annotated[
-        Path, typer.Option(help="V2 backtest YAML with engine=fast_matrix/research.")
+        Path, typer.Option(help="Backtest YAML with engine=fast_matrix/research.")
     ],
     output_root: Annotated[
         Path, typer.Option(help="MatrixResearchRun root.")
     ] = Path("data/backtest/research_runs"),
     mark_bars: Annotated[Path | None, typer.Option()] = None,
     funding: Annotated[Path | None, typer.Option()] = None,
+    funding_schedule: Annotated[Path | None, typer.Option()] = None,
     research_context: Annotated[
         Path | None,
         typer.Option(help="Optional JSON factor/study context embedded in the report."),
@@ -492,6 +504,8 @@ def matrix_research_run(
         if not isinstance(payload, dict):
             raise ValueError("backtest config must be a YAML mapping")
         config = BacktestConfig.model_validate(payload)
+        if funding_schedule is not None and not config.matrix_missing_price:
+            raise ValueError("funding schedule requires versioned Matrix policy")
         raw_times = json.loads(rebalance_times.read_text(encoding="utf-8"))
         if not isinstance(raw_times, list):
             raise ValueError("rebalance times must be a JSON array")
@@ -503,6 +517,7 @@ def matrix_research_run(
         trade_scan = pl.scan_parquet(trade_bars, hive_partitioning=False)
         mark_scan = None if mark_bars is None else pl.scan_parquet(mark_bars, hive_partitioning=False)
         funding_scan = None if funding is None else pl.scan_parquet(funding, hive_partitioning=False)
+        obligations_scan = None if funding_schedule is None else pl.scan_parquet(funding_schedule, hive_partitioning=False)
         context: dict[str, object] = {}
         if research_context is not None:
             raw_context = json.loads(research_context.read_text(encoding="utf-8"))
@@ -512,13 +527,15 @@ def matrix_research_run(
         if config.performance.mode == "chunked":
             result = run_fast_matrix_chunked(
                 schedule, trade_scan, config=config, market_identity=market_identity,
-                mark_bars=mark_scan, funding=funding_scan,
+                mark_bars=mark_scan, funding=funding_scan, funding_schedule=obligations_scan,
+                workspace_root=(output_root if output_root.is_absolute() else project_root()/output_root).parent/"workspaces"/"matrix" if config.matrix_missing_price else None,
             )
         else:
             result = run_fast_matrix(
                 schedule, trade_scan, config=config, market_identity=market_identity,
-                mark_bars=mark_scan, funding=funding_scan,
+                mark_bars=mark_scan, funding=funding_scan, funding_schedule=obligations_scan,
                 max_market_rows=config.performance.max_input_rows_per_chunk,
+                workspace_root=(output_root if output_root.is_absolute() else project_root()/output_root).parent/'workspaces'/'matrix' if config.matrix_missing_price and config.matrix_missing_price.audit_storage else None,
             )
         root = output_root if output_root.is_absolute() else project_root() / output_root
         manifest = MatrixResearchStore(root).publish(
@@ -529,6 +546,9 @@ def matrix_research_run(
         OSError, json.JSONDecodeError, ValidationError, ValueError,
         MatrixExecutionError, TargetScheduleError, MatrixArtifactError,
     ) as exc:
+        from bfbt.engine.fast_matrix.partitioned import MatrixCapacityPause
+        if isinstance(exc,MatrixCapacityPause):
+            typer.echo(json.dumps(exc.as_dict(),ensure_ascii=False,indent=2));raise typer.Exit(code=3) from exc
         typer.echo(f"Matrix research error:\n{exc}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(f"run_id={manifest.run_id}")
@@ -544,6 +564,7 @@ def render_study_report(
     matrix_runs_root: Annotated[
         Path, typer.Option(help="MatrixResearchRun root used to rebuild detailed reports.")
     ] = Path("data/backtest/research_runs"),
+    output_root: Annotated[Path, typer.Option(help="New derived report collection; old studies remain unchanged.")] = Path("data/backtest/reports/research-studies"),
 ) -> None:
     """Build separate searchable quick-research and Fast Matrix reports."""
     try:
@@ -553,12 +574,50 @@ def render_study_report(
             if matrix_runs_root.is_absolute()
             else project_root() / matrix_runs_root
         )
-        rendered = render_factor_study_reports(root, matrix_runs_root=runs)
+        output = output_root if output_root.is_absolute() else project_root() / output_root
+        rendered = render_factor_study_reports(root, matrix_runs_root=runs, output_root=output)
     except (OSError, MatrixArtifactError, ResearchStudyReportError, ValueError) as exc:
         typer.echo(f"Research study report error:\n{exc}", err=True)
         raise typer.Exit(code=2) from exc
     for name, path in rendered.items():
         typer.echo(f"{name}={path}")
+
+
+@research_app.command("quick-publish")
+@research_app.command("quick-report-rebuild")
+def publish_quick_report(
+    source: Annotated[Path, typer.Argument(help="Saved summary.json, batch bundle, or result directory. No factor recomputation.")],
+    output_root: Annotated[Path, typer.Option(help="New immutable report directories.")] = Path("data/backtest/reports/quick-research"),
+    allow_write: Annotated[bool, typer.Option(help="Authorize new derived report files; existing results stay unchanged.")] = False,
+) -> None:
+    """Publish saved Quick results with the standard bilingual interactive report."""
+    from bfbt.application.quick_reports import publish_quick_reports
+
+    try:
+        root = source if source.is_absolute() else project_root() / source
+        output = output_root if output_root.is_absolute() else project_root() / output_root
+        result = publish_quick_reports(root, output, allow_write=allow_write)
+    except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+        typer.echo(f"Quick Research report error:\n{exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+
+@research_app.command("matrix-report-rebuild")
+def rebuild_matrix_report(
+    run: Annotated[Path, typer.Argument(help="Verified saved fm-* run directory; no account recomputation.")],
+    output: Annotated[Path, typer.Argument(help="New derived report directory under data/backtest.")],
+    allow_write: bool = False,
+    max_output_mb: int = 1024,
+) -> None:
+    """Rebuild either Matrix storage format with the standard interactive report."""
+    from bfbt.application.matrix_reports import rebuild_matrix_report as rebuild
+    try:
+        manifest = rebuild(run, output, allow_write=allow_write, max_output_mb=max_output_mb)
+    except (OSError, ValueError, MatrixArtifactError, pl.exceptions.PolarsError) as exc:
+        typer.echo(f"Matrix report error:\n{exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps({"manifest": str(manifest), "report": str(manifest.parent / "report.html")}))
 
 
 @schema_app.command("list")
@@ -567,7 +626,7 @@ def list_schemas() -> None:
 
     definitions = (
         *list_schema_definitions(),
-        *list_artifact_schema_definitions(),
+        *list_artifact_schema_definitions(include_extensions=True),
     )
     for definition in sorted(
         definitions, key=lambda item: (item.dataset, item.version)

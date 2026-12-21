@@ -28,6 +28,8 @@ class ReasonCode(StrEnum):
     UNSUPPORTED_PARTIAL_FILL = "UNSUPPORTED_PARTIAL_FILL"
     UNSUPPORTED_LIQUIDATION = "UNSUPPORTED_LIQUIDATION"
     UNSUPPORTED_SAME_BAR_TRIGGER = "UNSUPPORTED_SAME_BAR_TRIGGER"
+    UNSUPPORTED_MISSING_PRICE_POLICY = "UNSUPPORTED_MISSING_PRICE_POLICY"
+    UNSUPPORTED_EVENT_FUNDING_POLICY = "UNSUPPORTED_EVENT_FUNDING_POLICY"
     UNSUPPORTED_SIGNAL_DELAY = "UNSUPPORTED_SIGNAL_DELAY"
     UNSUPPORTED_MARGIN_SATURATION = "UNSUPPORTED_MARGIN_SATURATION"
 
@@ -52,6 +54,10 @@ def _unsupported(config: BacktestConfig) -> list[ReasonCode]:
     reasons: list[ReasonCode] = []
     if config.config_version != "v2":
         return [ReasonCode.UNSUPPORTED_CONFIG_VERSION]
+    if config.missing_price is not None:
+        reasons.append(ReasonCode.UNSUPPORTED_MISSING_PRICE_POLICY)
+    if config.execution.funding.event_policy is not None:
+        reasons.append(ReasonCode.UNSUPPORTED_EVENT_FUNDING_POLICY)
     portfolio = config.portfolio
     risk = config.risk
     assert isinstance(portfolio, PortfolioV2Config)
@@ -91,6 +97,8 @@ def plan_backend(config: BacktestConfig) -> BackendDecision:
     """Choose deterministically; explicit matrix requests fail with stable codes."""
 
     engine = config.engine
+    if config.matrix_missing_price is not None and (engine is None or engine.backend != "fast_matrix" or engine.purpose != "research" or config.missing_price is not None):
+        raise MatrixCapabilityError("Matrix gap policy cannot be executed as Event or mixed with Event policy")
     if engine is None:
         selected = "legacy_v1" if config.config_version == "v1" else "event"
         return BackendDecision("legacy_default", selected, True, (ReasonCode.LEGACY_DEFAULT,))

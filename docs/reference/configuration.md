@@ -2,6 +2,11 @@
 
 本文描述当前配置模型契约。A01 建立四类不可变配置、YAML 加载、路径解析、run-ready 校验和配置指纹；A09/A10 已把同一规范配置用于正式 artifact 与分块执行。
 
+本文的四文件 bundle 主要配置数据、因子及回测。可选[多因子研究](multifactor_research.zh-CN.md)
+使用独立的 `MultifactorStudySpec`，不把训练参数塞进账户引擎配置；组合交接使用 choice、
+人工审阅和 frozen record。实际严格 schema 可通过 `bfbt research multifactor schema` 查看。
+各配置所属组成见[架构概览](../design/architecture.zh-CN.md)。
+
 ## 1. 配置分层
 
 ```text
@@ -274,19 +279,25 @@ run.end: must be greater than run.start
 datasets.mark_bars: required when valuation.price=mark_close
 ```
 
-## 8. A12 第二版配置契约
+## 8. Event 配置与保证金
 
-`backtest.yaml` 现在具有显式版本：
+新任务使用 `config_version: event`。旧输入 `v2` 仍有效，规范化配置和历史 manifest
+继续使用原来的序列化版本。缺少版本字段或填写 `v1` 的配置沿用旧合同。
+[逐仓配置示例](../../configs/backtest_event.example.yaml)包含完整字段。回测前还要冻结时间区间、
+数据快照、仓位规则、杠杆、费用、风险时钟和退出行为。
 
-- 缺少 `config_version` 或填写 `v1`：使用第一版原有字段和默认值。
-- 填写 `v2`：严格使用第二版 selection、sizing、capital、risk 和 performance
-  模型，不能混用第一版扁平 portfolio 字段。
+| 模型 | 设置 | 保证金来源 | 强平处理 |
+|---|---|---|---|
+| 简化全仓（默认） | `capital.margin_model: simple_cross` | 共享净值 | `risk.enforce_liquidation: false` |
+| 逐仓 | `capital.margin_model: isolated` | 逐合约锁定余额 | 必须启用强平并使用完整基础标记价格 |
 
-可审阅示例为 `configs/backtest_v2.example.yaml`。A18 已开放 V2 的正式事件循环，A20
-已支持 `performance.mode=chunked`；`bfbt run` 会发布 run/v2 manifest、Rank、仓位
-指令、风险事件、带引用成交和交互报告。
+逐仓在 `capital.isolated` 下明确填写 `maintenance_margin_rate` 和 `liquidation_fee_rate`。
+两者都是小数比例，费率假设全程固定。选择 `valuation.price: mark_close` 和
+`risk.enforce_liquidation: true`。策略入口同时提供 `market.mark_bars`、`mark_version`
+及匹配快照。参考[强平公式、执行顺序与报告](../design/event.md)。
+Fast Matrix 不提供逐仓账户。旧运行和旧检查点保留，切换模式后重新冻结。
 
-V2 关键校验包括：
+### 执行检查
 
 - 多空 Rank 集合不得重叠，Rank 和闭区间只接受正整数，至少选择一侧。
 - `selection.lag <= performance.max_rank_lag`。
@@ -294,13 +305,11 @@ V2 关键校验包括：
   状态与单批待处理策略指令；超限必须在状态突变前失败。
 - `max_risk_state_rows` 和 `max_pending_risk_intents` 分别限制 A16 活跃持仓/冷却
   状态与下一开盘待成交风险意图。
-- `max_process_rss_mib` 是 V2 worker 的进程绝对 RSS 上限。A20 起
-  `performance.mode=chunked` 必须显式填写；整机 6 GiB 建议 5120，当前
-  7.7 GiB 服务器可使用 5632。
+- `max_process_rss_mib` 是 Event worker 的进程绝对 RSS 上限。`performance.mode=chunked` 必须显式填写，并为控制器和报告预留资源。
 - `resume_policy=resume` 允许身份完全一致时从最后一个原子检查点继续；
   `error_if_exists` 要求已有 committed 或 staging workspace 时失败。A20 已接入
-  正式 V2 chunked 执行。
-- 五种 sizing 只能填写各自字段；增量模式必须填写反向政策。
+  正式 Event chunked 执行。
+- 各类 sizing 只能填写各自字段；增量模式必须填写反向政策。
 - position fraction 必须声明零仓位政策，bootstrap 必须声明名义金额。
 - 初始净值为正，成本缓冲小于初始净值。
 - risk evaluation interval 是基础 K 线的整数倍，chunk interval 是其整数倍。
@@ -308,15 +317,9 @@ V2 关键校验包括：
 - 止盈止损 action 为 reduce fraction 时必须给出合法比例。
 - 单合约风险线可使用统一 distance，或同时填写 long distance 和 short distance。
 
-第二版使用 `simple_cross` 资金模型；A18 已将风险状态、next-open 意图和事件仲裁接入
-正式 V2 in-memory 全链路，A20 增加了相同经济内核的可恢复 chunked 执行。完整
-大表的流式 V2 发布仍以 A21 验收状态为准。
-组合级配置同时预留 stop loss、take profit 和 max drawdown。完整字段及语义见
-`docs/design/v2_design.md`；正式执行能力以各阶段验收状态为准。
-
 ## 9. A31 执行后端配置
 
-V2 可选增加：
+可选后端字段：
 
 ```yaml
 engine:
@@ -325,7 +328,13 @@ engine:
   equivalence_audit: false
 ```
 
-缺少 `engine` 时保持历史行为：V2 仍走 Event，且该缺省不进入序列化或旧 fingerprint。
+缺少 `engine` 时保持历史行为：默认使用 Event，且该缺省不进入序列化或旧 fingerprint。
 `fast_matrix` 只允许研究用途和能力规划器确认支持的目标权重语义，发布 `fm-*`；正式运行必须
 使用 `event/formal`。`auto` 遇到风险事件、动态 sizing 或状态型约束时记录稳定 reason code
 并选择 Event；显式 `fast_matrix` 对同样配置直接失败。
+
+
+`backtest.matrix_missing_price` explicitly enables the independent versioned Matrix
+local-gap policy for new `v2/fast_matrix/research` configurations with a frozen
+execution period. Omission remains strict; Event's `backtest.missing_price` cannot
+coexist with it. See [the Matrix policy](fast_matrix_missing_price.md).

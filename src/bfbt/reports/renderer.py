@@ -13,8 +13,9 @@ import polars as pl
 
 from bfbt.factors.registry import FACTOR_REGISTRY
 from bfbt.reports.locales import write_html_variants
+from bfbt.reports.workbench import WORKBENCH_CSS, WORKBENCH_TABS, interactive_html as _interactive_html
 
-REPORT_VERSION = "a40-report-v19-localized-public-output"
+REPORT_VERSION = "a60-event-v22-fill-costs"
 NA = "暂无 / N/A"
 
 
@@ -179,11 +180,23 @@ def _bounded_event_times(frame: pl.LazyFrame, *, limit: int) -> list[datetime]:
     return sampled["event_time"].to_list() if sampled.height else []
 
 
+def _fill_cost(execution: Mapping[str, Any], model: str, bps_key: str, notional: object) -> float | None:
+    """Recover fixed costs for historical Event trades only when the model is known."""
+    cost = _map(execution.get(model))
+    if cost.get("model") == "zero":
+        return 0.0
+    if (cost.get("model") not in {"fixed_bps", "constant", "constant_bps"}
+            or cost.get(bps_key) is None or notional is None):
+        return None
+    return abs(float(notional)) * float(cost[bps_key]) / 10_000.0
+
+
 def _interactive_payload(
     root: Path,
     returns: pl.DataFrame,
     *,
     source_return_rows: int,
+    execution: Mapping[str, Any] | None = None,
 ) -> str:
     """Build a compact curve without dropping any execution audit point."""
 
@@ -205,6 +218,7 @@ def _interactive_payload(
         ("rankings", "timestamp", 80),
         ("position_instructions", "decision_time", 240),
         ("risk_events", "evaluation_time", None),
+        ("missing_price_events", "timestamp", None),
     )
     event_times: list[datetime] = []
     for table, column, event_limit in table_specs:
@@ -263,6 +277,7 @@ def _interactive_payload(
             "rankings": [],
             "instructions": [],
             "risk_events": [],
+            "missing_price_events": [],
         }
         for value in snapshot_times
     }
@@ -302,6 +317,8 @@ def _interactive_payload(
                 "average_entry_price",
                 "used_margin",
                 "available_margin",
+                "maintenance_margin",
+                "liquidation_threshold",
                 "stop_loss_level",
                 "take_profit_level",
                 "trailing_stop_level",
@@ -438,6 +455,10 @@ def _interactive_payload(
                 continue
             snapshot_key = _text(timestamps[index])
             row[time_column] = event_key
+            if table == "trades" and "fee_amount" not in row and execution:
+                if row.get("instruction_reason_code") != "ISOLATED_LIQUIDATION":
+                    row["fee_amount"] = _fill_cost(execution, "fee", "taker_bps", row.get("notional"))
+                    row["slippage_amount"] = _fill_cost(execution, "slippage", "bps", row.get("notional"))
             if event_rows_per_time is None or len(
                 snapshots[snapshot_key][payload_key]
             ) < event_rows_per_time:
@@ -457,6 +478,10 @@ def _interactive_payload(
             "fill_price",
             "notional",
             "instruction_reason_code",
+            "cost_booking_time",
+            "fee_amount",
+            "slippage_amount",
+            "liquidation_fee_amount",
         ),
         preserve_all_rows=True,
     )
@@ -505,11 +530,22 @@ def _interactive_payload(
             "entry_price",
             "trigger_level",
             "observed_price",
+            "liquidation_phase",
+            "liquidation_price",
+            "isolated_collateral",
+            "maintenance_margin",
+            "liquidation_fee",
+            "bankruptcy_offset",
             "action",
             "reason_code",
         ),
         preserve_all_rows=True,
     )
+
+    attach(table="missing_price_events", time_column="timestamp", payload_key="missing_price_events",
+           fields=("symbol", "kind", "source", "price_time", "price", "stale_seconds", "exposure",
+                   "equity_fraction", "event_id", "trigger_time", "planned_fill_time", "actual_fill_time",
+                   "delay_seconds", "reason"), preserve_all_rows=True)
 
     curve_indexes = set(_sample_indexes(len(timestamps), 1_000))
     curve_indexes.update(snapshot_indexes)
@@ -537,6 +573,7 @@ def _interactive_payload(
                 snapshot.get("trades")
                 or snapshot.get("instructions")
                 or snapshot.get("risk_events")
+                or snapshot.get("missing_price_events")
             ),
         }
         for field in fields:
@@ -555,6 +592,7 @@ def _interactive_payload(
         "rankings",
         "instructions",
         "risk_events",
+        "missing_price_events",
     ):
         schema = next(
             (
@@ -840,7 +878,7 @@ forced-close trade is added at the backtest boundary.</p></section>"""
 
 
 def _v2_audit_html(config: Mapping[str, Any]) -> str:
-    """Render direct V2 semantics while keeping detailed limits collapsible."""
+    """Render direct Event semantics while keeping detailed limits collapsible."""
 
     backtest = _map(config.get("backtest"))
     if backtest.get("config_version") != "v2":
@@ -954,6 +992,11 @@ def _v2_audit_html(config: Mapping[str, Any]) -> str:
         ("持仓政策 / Holding Policy", _text(holding)),
         ("初始资金 / Initial Equity", _text(capital.get("initial_equity"))),
         ("保证金模型 / Margin Model", _text(capital.get("margin_model"))),
+        *([
+            ("维持保证金率 / Maintenance rate", _percent(capital["isolated"]["maintenance_margin_rate"])),
+            ("强平附加费率 / Liquidation fee rate", _percent(capital["isolated"]["liquidation_fee_rate"])),
+            ("强平监测 / Liquidation checks", "每根基础标记价格 K 线 / Every base mark bar"),
+        ] if capital.get("isolated") else []),
         ("杠杆 / Leverage", _text(risk.get("leverage"))),
         (
             "风险规则 / Risk Rules",
@@ -1087,23 +1130,12 @@ def _report_metrics(
 
     total_notional = trade_stats.get("total_notional")
     execution = _map(_get(config, "backtest", "execution", default={}))
-    fee = _map(execution.get("fee"))
-    slippage = _map(execution.get("slippage"))
-
-    def actual_cost(cost: Mapping[str, Any], bps_field: str) -> float | None:
-        if total_notional is None:
-            return None
-        if cost.get("model") == "zero":
-            return 0.0
-        bps = cost.get(bps_field)
-        return (
-            None
-            if bps is None
-            else float(total_notional) * float(bps) / 10_000.0
+    for model, key in (("fee", "taker_bps"), ("slippage", "bps")):
+        field = model + "_amount"
+        attribution[model + "_cost_amount"] = (
+            trade_stats[field] if field in trade_stats
+            else _fill_cost(execution, model, key, total_notional)
         )
-
-    attribution["fee_cost_amount"] = actual_cost(fee, "taker_bps")
-    attribution["slippage_cost_amount"] = actual_cost(slippage, "bps")
     return enriched
 
 
@@ -1112,7 +1144,10 @@ def _trade_data(root: Path) -> tuple[Mapping[str, Any], str]:
     if not path.is_file():
         return {}, "<p class='empty'>未保存成交表 / Trades table was not saved.</p>"
     trades = pl.scan_parquet(path)
+    amounts = [c for c in ("fee_amount", "slippage_amount") if c in trades.collect_schema()]
     stats = trades.select(
+        *[pl.when(pl.col(c).is_not_null().all()).then(pl.col(c).sum()).otherwise(None).alias(c)
+          for c in amounts],
         pl.len().alias("count"),
         (pl.col("side") == "BUY").sum().alias("buys"),
         (pl.col("side") == "SELL").sum().alias("sells"),
@@ -1163,7 +1198,9 @@ def _position_data(root: Path) -> tuple[object, int, str]:
     if not path.is_file():
         return None, 0, "<p class='empty'>未保存持仓表 / Positions table was not saved.</p>"
     positions = pl.scan_parquet(path)
-    timestamp = positions.select(pl.col("timestamp").max()).collect().item()
+    returns_path = root / "tables" / "returns.parquet"
+    ledger = pl.scan_parquet(returns_path) if returns_path.is_file() else positions
+    timestamp = ledger.select(pl.col("timestamp").max()).collect().item()
     if timestamp is None:
         return None, 0, "<p class='empty'>期末没有持仓 / No ending positions.</p>"
     ending = (
@@ -1172,6 +1209,8 @@ def _position_data(root: Path) -> tuple[object, int, str]:
         .sort("_absolute_weight", descending=True)
         .collect()
     )
+    if ending.is_empty():
+        return timestamp, 0, "<p class='empty'>期末没有持仓 / No ending positions.</p>"
     rows = []
     for row in ending.iter_rows(named=True):
         rows.append(
@@ -1242,550 +1281,13 @@ def _panel_stats(root: Path) -> Mapping[str, Any]:
 
 
 
-def _interactive_html(payload: str) -> str:
-    return (
-        """
-<section class="card chart-card focus-card">
-<div class="chart-heading">
-<div><p class="eyebrow">PRIMARY WORKSPACE</p>
-<h2>净值走势与时点审计 / Equity & Point-in-time Audit</h2>
-</div>
-<div class="chart-legend" aria-label="图例 Chart legend">
-<span><i class="legend-line"></i>账户权益 / Equity</span>
-<span><i class="legend-event"></i>事件 / Event</span>
-<span><i class="legend-selected"></i>已选择 / Selected</span>
-</div></div>
-<div class="chart-workbench">
-<div class="chart-main">
-<div class="chart-toolbar" aria-label="曲线与事件导航 Chart and event navigation">
-<div class="toolbar-group"><span>曲线 / Curve</span>
-<button type="button" data-chart-action="start">起点</button>
-<button type="button" data-chart-action="worst">最大回撤</button>
-<button type="button" data-chart-action="end">期末</button></div>
-<div class="toolbar-group"><span>成交 / Trades</span>
-<button type="button" data-chart-action="previous-trade">← 上一笔</button>
-<button type="button" data-chart-action="next-trade">下一笔 →</button></div>
-<div class="toolbar-group"><span>持仓 / Positions</span>
-<button type="button" data-chart-action="previous-position">← 上一处</button>
-<button type="button" data-chart-action="next-position">下一处 →</button></div>
-<div class="toolbar-group"><span>审计点 / Audit</span>
-<button type="button" data-chart-action="previous">← 上一个</button>
-<button type="button" data-chart-action="next">下一个 →</button></div>
-</div>
-<div class="chart-shell">
-<svg id="interactive-equity" viewBox="0 0 1280 650" role="img"
-aria-label="账户权益曲线，纵轴单位 USDT / Equity curve in USDT"></svg>
-<div id="chart-tooltip" class="chart-tooltip" hidden></div>
-</div></div>
-<aside class="selection-panel" aria-live="polite">
-<div class="selected-heading"><div><p class="eyebrow">SELECTED POINT</p>
-<h3>选中时点 / Selected Point</h3></div>
-<span id="snapshot-note" class="status-chip"></span></div>
-<div class="point-kpis">
-<div class="point-primary point-time-card"><span>曲线时刻 / Curve Time</span><strong id="point-time">—</strong></div>
-<div class="point-primary point-time-card"><span>关联审计时刻 / Audit Time</span><strong id="point-audit-time">—</strong></div>
-<div class="point-primary point-equity-card"><span>账户权益 / Equity (USDT)</span><strong id="point-equity">—</strong></div>
-<div><span>当期净收益 / Net Return</span><strong id="point-return">—</strong></div>
-<div><span>回撤 / Drawdown</span><strong id="point-drawdown">—</strong></div>
-<div><span>总敞口 / Gross Exposure</span><strong id="point-gross">—</strong></div>
-<div><span>净敞口 / Net Exposure</span><strong id="point-net">—</strong></div>
-<div><span>换手率 / Turnover</span><strong id="point-turnover">—</strong></div>
-<div class="point-wide"><span>成本与资金费率 / Costs & Funding</span>
-<strong id="point-costs">—</strong></div>
-</div>
-
-</aside></div>
-<div class="snapshot-heading"><div><p class="eyebrow">SNAPSHOT</p>
-<h3>事件与持仓记录 / Event & Position Record</h3></div>
-<p class="muted">每笔成交均保留；成交点显示完整账本中真实相邻时点的受影响持仓状态。</p></div>
-<div class="snapshot-primary-grid">
-<section class="snapshot-block"><div class="snapshot-block-title">
-<h4>持仓变化 / Position State</h4><span id="position-context">快照时点 / At snapshot</span></div>
-<div id="snapshot-positions" class="snapshot-table-host"></div></section>
-<section class="snapshot-block"><div class="snapshot-block-title">
-<h4>关联成交 / Trades</h4><span>精确成交时刻</span></div>
-<div id="snapshot-trades" class="snapshot-table-host"></div></section>
-</div>
-<div class="audit-tabs" role="tablist" aria-label="次级审计信息 Secondary audit">
-<button type="button" class="active" data-snapshot-tab="rankings" role="tab"
-aria-selected="true">Rank 来源 / Rank Sources</button>
-<button type="button" data-snapshot-tab="instructions" role="tab"
-aria-selected="false">仓位指令与抑制 / Position Instructions & Suppression</button>
-<button type="button" data-snapshot-tab="risk-events" role="tab"
-aria-selected="false">风险事件 / Risk Events</button>
-</div>
-<div class="audit-panel active" data-snapshot-panel="rankings" role="tabpanel">
-<div id="snapshot-rankings" class="snapshot-table-host"></div></div>
-<div class="audit-panel" data-snapshot-panel="instructions" role="tabpanel">
-<div id="snapshot-instructions" class="snapshot-table-host"></div></div>
-<div class="audit-panel" data-snapshot-panel="risk-events" role="tabpanel">
-<div id="snapshot-risk-events" class="snapshot-table-host"></div></div>
-<script id="interactive-report-data" type="application/json">"""
-        + payload
-        + """</script>
-<script>
-(function () {
-  "use strict";
-  var payloadNode = document.getElementById("interactive-report-data");
-  var data = JSON.parse(payloadNode.textContent);
-  var points = data.points || [];
-  var snapshotPoints = points.filter(function (point) { return point.snapshot; });
-  var svg = document.getElementById("interactive-equity");
-  var tooltip = document.getElementById("chart-tooltip");
-  var namespace = "http://www.w3.org/2000/svg";
-  var width = 1280, height = 650, left = 112, right = 32, top = 38, bottom = 54;
-  var plotWidth = width - left - right, plotHeight = height - top - bottom;
-  var selectedPoint = snapshotPoints[snapshotPoints.length - 1] || null;
-  function snapshotFor(point) {
-    return (point && data.snapshots[point.snapshot]) || {};
-  }
-  var tradePoints = snapshotPoints.filter(function (point) {
-    return (snapshotFor(point).trades || []).length > 0;
-  });
-  var positionPoints = snapshotPoints.filter(function (point) {
-    var value = snapshotFor(point);
-    return (value.trades || []).length > 0
-      || (value.positions || []).length > 0
-      || (value.positions_before || []).length > 0
-      || (value.positions_after || []).length > 0;
-  });
-
-  function node(name, attributes) {
-    var value = document.createElementNS(namespace, name);
-    Object.keys(attributes || {}).forEach(function (key) {
-      value.setAttribute(key, String(attributes[key]));
-    });
-    return value;
-  }
-  function epoch(point) { return Date.parse(point.timestamp); }
-  function percent(value) {
-    return value == null ? "N/A" : (value * 100).toFixed(3) + "%";
-  }
-  function number(value, digits) {
-    return value == null ? "N/A" : Number(value).toLocaleString(
-      "zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits }
-    );
-  }
-  function dateLabel(value) {
-    return new Date(value).toLocaleDateString(
-      "zh-CN", { month: "2-digit", day: "2-digit", timeZone: "UTC" }
-    );
-  }
-  function setText(id, value) {
-    document.getElementById(id).textContent = value;
-  }
-  function nearestByTime(values, target) {
-    var low = 0, high = values.length - 1;
-    while (low < high) {
-      var middle = Math.floor((low + high) / 2);
-      if (epoch(values[middle]) < target) { low = middle + 1; } else { high = middle; }
-    }
-    if (low > 0 && Math.abs(epoch(values[low - 1]) - target)
-        <= Math.abs(epoch(values[low]) - target)) { return values[low - 1]; }
-    return values[low];
-  }
-  function renderTable(containerId, headers, rows) {
-    var container = document.getElementById(containerId);
-    container.replaceChildren();
-    if (!rows.length) {
-      var empty = document.createElement("p");
-      empty.className = "empty snapshot-empty";
-      empty.textContent = "该快照无记录 / No records at this snapshot.";
-      container.appendChild(empty);
-      return;
-    }
-    var table = document.createElement("table");
-    table.className = "data-table snapshot-table";
-    var thead = document.createElement("thead");
-    var headerRow = document.createElement("tr");
-    headers.forEach(function (header) {
-      var th = document.createElement("th");
-      th.textContent = header;
-      headerRow.appendChild(th);
-    });
-    thead.appendChild(headerRow);
-    table.appendChild(thead);
-    var tbody = document.createElement("tbody");
-    rows.forEach(function (values) {
-      var row = document.createElement("tr");
-      values.forEach(function (value, index) {
-        var td = document.createElement("td");
-        td.setAttribute("data-label", headers[index]);
-        td.textContent = value;
-        row.appendChild(td);
-      });
-      tbody.appendChild(row);
-    });
-    table.appendChild(tbody);
-    container.appendChild(table);
-  }
-  function snapshotRows(snapshot, key) {
-    var rows = (snapshot && snapshot[key]) || [];
-    var fields = (data.row_schemas || {})[key] || [];
-    if (!fields.length || !rows.length || !Array.isArray(rows[0])) { return rows; }
-    return rows.map(function (values) {
-      var row = {};
-      fields.forEach(function (field, index) { row[field] = values[index]; });
-      return row;
-    });
-  }
-  function positionSignature(rows) {
-    return (rows || []).map(function (row) {
-      return row.symbol + ":" + number(row.quantity, 8);
-    }).sort().join("|");
-  }
-  function positionRows(rows, phase, timestamp) {
-    return (rows || []).map(function (row) {
-      return [
-        phase, timestamp, row.symbol,
-        row.quantity > 0 ? "多头 / LONG" : "空头 / SHORT",
-        number(row.quantity, 8), percent(row.actual_weight),
-        number(row.mark_price, 6), number(row.unrealized_pnl, 4)
-      ];
-    });
-  }
-  function renderSelection(point) {
-    var snapshotPoint = nearestByTime(snapshotPoints, epoch(point));
-    selectedPoint = point;
-    var snapshot = data.snapshots[snapshotPoint.snapshot] || {
-      positions: [], positions_before: [], positions_after: [],
-      trades: [], rankings: [], instructions: [], risk_events: []
-    };
-    var trades = snapshotRows(snapshot, "trades");
-    var rankings = snapshotRows(snapshot, "rankings");
-    var instructions = snapshotRows(snapshot, "instructions");
-    var riskEvents = snapshotRows(snapshot, "risk_events");
-    var exact = point.timestamp === snapshotPoint.snapshot;
-    var kind = "抽样 / Sample";
-    if (rankings.length) { kind = "Rank / Rank"; }
-    if (instructions.length) { kind = "指令 / Instruction"; }
-    if (riskEvents.length) { kind = "风险 / Risk"; }
-    if (trades.length) { kind = "成交 / Trade"; }
-    if (trades.length) {
-      exact = trades.some(function (row) {
-        return row.fill_time === point.timestamp;
-      });
-    }
-    setText("point-time", point.timestamp);
-    setText("point-audit-time", snapshotPoint.snapshot);
-    setText("point-equity", number(point.equity, 2) + " USDT");
-    setText("point-return", percent(point.net_return));
-    setText("point-drawdown", percent(point.drawdown));
-    setText("point-gross", percent(point.gross_exposure));
-    setText("point-net", percent(point.net_exposure));
-    setText("point-turnover", percent(point.turnover));
-    setText(
-      "point-costs",
-      "fee " + percent(point.fee_cost)
-      + " · slip " + percent(point.slippage_cost)
-      + " · funding " + percent(point.funding_return)
-    );
-    setText("snapshot-note", kind + (exact ? " · 精确时点" : " · 邻近账本"));
-    var before = snapshotRows(snapshot, "positions_before");
-    var after = snapshotRows(snapshot, "positions_after");
-    var stateChanged = trades.length > 0
-      || positionSignature(before) !== positionSignature(after);
-    var displayedPositions;
-    if (stateChanged) {
-      displayedPositions = positionRows(
-        before, "成交前 / Before", snapshot.position_before_time || "N/A"
-      ).concat(positionRows(
-        after, "成交后 / After", snapshot.position_after_time || "N/A"
-      ));
-      setText("position-context", "成交前后 / Before & After");
-    } else {
-      displayedPositions = positionRows(
-        snapshotRows(snapshot, "positions"), "快照 / At", snapshotPoint.snapshot
-      );
-      setText("position-context", "快照时点 / At snapshot");
-    }
-    renderTable(
-      "snapshot-positions",
-      [
-        "阶段 / Phase", "账本时间 / Ledger Time", "合约 / Symbol",
-        "方向 / Side", "数量 / Quantity", "权重 / Weight",
-        "Mark", "未实现盈亏 / Unrealized PnL"
-      ],
-      displayedPositions
-    );
-    renderTable(
-      "snapshot-trades",
-      [
-        "成交时间 / Fill Time", "顺序 / Seq", "合约 / Symbol",
-        "方向 / Side", "成交前权重 / Before", "目标权重 / Target",
-        "成交后权重 / After", "成交价 / Fill", "名义价值 / Notional"
-      ],
-      trades.map(function (row) {
-        return [
-          row.fill_time, row.sequence == null ? "N/A" : String(row.sequence), row.symbol,
-          row.side === "BUY" ? "买入 / BUY" : "卖出 / SELL",
-          percent(row.old_weight), percent(row.target_weight),
-          percent(row.filled_weight), number(row.fill_price, 6),
-          number(row.notional, 2)
-        ];
-      })
-    );
-    renderTable(
-      "snapshot-rankings",
-      [
-        "Rank 时间 / Rank Time", "合约 / Symbol", "原始分数 / Raw Score",
-        "名次 / Rank", "样本数 / Sample", "百分位 / Percentile"
-      ],
-      rankings.map(function (row) {
-        return [
-          row.timestamp, row.symbol, number(row.raw_score, 6),
-          row.ordinal_rank == null ? "N/A" : String(row.ordinal_rank),
-          row.sample_count == null ? "N/A" : String(row.sample_count),
-          number(row.percentile_rank, 6)
-        ];
-      })
-    );
-    renderTable(
-      "snapshot-instructions",
-      [
-        "决策时间 / Decision", "Rank 来源 / Rank Source", "合约 / Symbol",
-        "方向 / Side", "请求名义 / Requested", "约束后 / Constrained",
-        "原因 / Reason", "优先级 / Priority", "指令 ID / Instruction ID"
-      ],
-      instructions.map(function (row) {
-        return [
-          row.decision_time, row.rank_source_time || "N/A", row.symbol, row.side,
-          number(row.requested_delta_notional, 2),
-          number(row.constrained_delta_notional, 2),
-          row.reason_code, String(row.priority), row.instruction_id
-        ];
-      })
-    );
-    renderTable(
-      "snapshot-risk-events",
-      [
-        "检查时间 / Evaluation", "合约 / Symbol", "事件 / Event",
-        "触发线 / Trigger", "观察值 / Observed", "动作 / Action",
-        "成交时间 / Fill", "原因 / Reason"
-      ],
-      riskEvents.map(function (row) {
-        return [
-          row.evaluation_time, row.symbol || "组合 / PORTFOLIO", row.event_type,
-          number(row.trigger_level, 6), number(row.observed_price, 6),
-          row.action, row.fill_time || "未成交 / UNFILLED", row.reason_code
-        ];
-      })
-    );
-    updateSelectedMarker(point);
-  }
-  function updateSelectedMarker(point) {
-    var marker = document.getElementById("selected-marker");
-    marker.setAttribute("cx", xScale(epoch(point)));
-    marker.setAttribute("cy", yScale(point.equity));
-    marker.removeAttribute("hidden");
-  }
-
-  if (!points.length || !snapshotPoints.length) {
-    svg.replaceWith(document.createTextNode("没有可交互数据 / No interactive data."));
-    return;
-  }
-  var times = points.map(epoch);
-  var equities = points.map(function (point) { return point.equity; });
-  var minimumTime = Math.min.apply(null, times);
-  var maximumTime = Math.max.apply(null, times);
-  var minimumEquity = Math.min.apply(null, equities);
-  var maximumEquity = Math.max.apply(null, equities);
-  var equityPadding = (maximumEquity - minimumEquity || 1) * 0.06;
-  minimumEquity -= equityPadding;
-  maximumEquity += equityPadding;
-  function xScale(value) {
-    return left + (value - minimumTime) / (maximumTime - minimumTime || 1) * plotWidth;
-  }
-  function yScale(value) {
-    return top + (maximumEquity - value) / (maximumEquity - minimumEquity) * plotHeight;
-  }
-
-  var definitions = node("defs");
-  var gradient = node("linearGradient", {
-    id: "equity-area", x1: "0", x2: "0", y1: "0", y2: "1"
-  });
-  gradient.appendChild(node("stop", {
-    offset: "0%", "stop-color": "#238c72", "stop-opacity": ".20"
-  }));
-  gradient.appendChild(node("stop", {
-    offset: "100%", "stop-color": "#238c72", "stop-opacity": "0"
-  }));
-  definitions.appendChild(gradient);
-  svg.appendChild(definitions);
-  svg.appendChild(node("rect", {
-    x: 0, y: 0, width: width, height: height, rx: 16, fill: "#ffffff"
-  }));
-  var axisTitle = node("text", {
-    x: left, y: 18, fill: "#68776f", "font-size": 14
-  });
-  axisTitle.textContent = "账户权益 / Equity (USDT)";
-  svg.appendChild(axisTitle);
-  for (var grid = 0; grid <= 4; grid += 1) {
-    var y = top + grid / 4 * plotHeight;
-    svg.appendChild(node("line", {
-      x1: left, y1: y, x2: width - right, y2: y,
-      stroke: "#d9e2dd", "stroke-width": 1
-    }));
-    var label = node("text", {
-      x: left - 14, y: y + 4, fill: "#68776f",
-      "font-size": 14, "text-anchor": "end"
-    });
-    label.textContent = number(
-      maximumEquity - grid / 4 * (maximumEquity - minimumEquity), 0
-    );
-    svg.appendChild(label);
-  }
-  for (var timeGrid = 0; timeGrid <= 4; timeGrid += 1) {
-    var tickTime = minimumTime + timeGrid / 4 * (maximumTime - minimumTime);
-    var tickX = xScale(tickTime);
-    if (timeGrid > 0 && timeGrid < 4) {
-      svg.appendChild(node("line", {
-        x1: tickX, y1: top, x2: tickX, y2: height - bottom,
-        stroke: "#edf1ee", "stroke-width": 1
-      }));
-    }
-    var tickLabel = node("text", {
-      x: tickX, y: height - 22, fill: "#68776f", "font-size": 14,
-      "text-anchor": timeGrid === 0 ? "start" : (timeGrid === 4 ? "end" : "middle")
-    });
-    tickLabel.textContent = dateLabel(tickTime);
-    svg.appendChild(tickLabel);
-  }
-  var linePath = points.map(function (point, index) {
-    return (index ? "L" : "M") + xScale(epoch(point)).toFixed(2)
-      + "," + yScale(point.equity).toFixed(2);
-  }).join(" ");
-  var areaPath = linePath
-    + " L" + xScale(maximumTime).toFixed(2) + "," + (height - bottom)
-    + " L" + xScale(minimumTime).toFixed(2) + "," + (height - bottom) + " Z";
-  svg.appendChild(node("path", { d: areaPath, fill: "url(#equity-area)" }));
-  svg.appendChild(node("path", {
-    d: linePath, fill: "none", stroke: "#238c72", "stroke-width": 2.25,
-    "stroke-linecap": "round", "stroke-linejoin": "round"
-  }));
-  points.filter(function (point) { return point.trade_event; }).forEach(function (point) {
-    svg.appendChild(node("circle", {
-      cx: xScale(epoch(point)), cy: yScale(point.equity), r: 3.2,
-      fill: "#cb8930", stroke: "#ffffff", "stroke-width": 1.5,
-      class: "event-marker"
-    }));
-  });
-  var crosshair = node("line", {
-    x1: left, y1: top, x2: left, y2: height - bottom,
-    stroke: "#75837c", "stroke-width": 1, "stroke-dasharray": "3 5", hidden: true
-  });
-  var hoverMarker = node("circle", {
-    cx: left, cy: top, r: 4.5, fill: "#ffffff", stroke: "#238c72",
-    "stroke-width": 2, hidden: true
-  });
-  var selectedMarker = node("circle", {
-    id: "selected-marker", cx: left, cy: top, r: 7, fill: "#ffffff",
-    stroke: "#cb8930", "stroke-width": 2.5, hidden: true
-  });
-  svg.appendChild(crosshair);
-  svg.appendChild(hoverMarker);
-  svg.appendChild(selectedMarker);
-  var overlay = node("rect", {
-    x: left, y: top, width: plotWidth, height: plotHeight,
-    fill: "transparent", class: "chart-overlay"
-  });
-  svg.appendChild(overlay);
-
-  function pointFromEvent(event) {
-    var box = svg.getBoundingClientRect();
-    var x = (event.clientX - box.left) / box.width * width;
-    var target = minimumTime + (x - left) / plotWidth * (maximumTime - minimumTime);
-    return nearestByTime(points, target);
-  }
-  overlay.addEventListener("mousemove", function (event) {
-    var point = pointFromEvent(event);
-    var x = xScale(epoch(point)), y = yScale(point.equity);
-    crosshair.setAttribute("x1", x); crosshair.setAttribute("x2", x);
-    crosshair.removeAttribute("hidden");
-    hoverMarker.setAttribute("cx", x); hoverMarker.setAttribute("cy", y);
-    hoverMarker.removeAttribute("hidden");
-    tooltip.hidden = false;
-    tooltip.textContent = point.timestamp + " · " + number(point.equity, 2)
-      + " USDT · Return " + percent(point.net_return)
-      + " · DD " + percent(point.drawdown);
-    var shellWidth = svg.parentElement.clientWidth;
-    tooltip.style.left = Math.max(8, Math.min(event.offsetX + 14, shellWidth - 330)) + "px";
-    tooltip.style.top = Math.max(event.offsetY - 42, 8) + "px";
-  });
-  overlay.addEventListener("mouseleave", function () {
-    crosshair.setAttribute("hidden", "true");
-    hoverMarker.setAttribute("hidden", "true");
-    tooltip.hidden = true;
-  });
-  overlay.addEventListener("click", function (event) {
-    renderSelection(pointFromEvent(event));
-  });
-  function moveTo(values, direction) {
-    if (!values.length) { return; }
-    var current = epoch(selectedPoint || values[0]);
-    var target = direction < 0 ? values[0] : values[values.length - 1];
-    if (direction < 0) {
-      for (var previousIndex = values.length - 1; previousIndex >= 0; previousIndex -= 1) {
-        if (epoch(values[previousIndex]) < current) {
-          target = values[previousIndex]; break;
-        }
-      }
-    } else {
-      for (var nextIndex = 0; nextIndex < values.length; nextIndex += 1) {
-        if (epoch(values[nextIndex]) > current) {
-          target = values[nextIndex]; break;
-        }
-      }
-    }
-    renderSelection(target);
-  }
-  document.querySelectorAll("[data-chart-action]").forEach(function (button) {
-    var action = button.getAttribute("data-chart-action");
-    if (action.indexOf("trade") >= 0 && !tradePoints.length) { button.disabled = true; }
-    if (action.indexOf("position") >= 0 && !positionPoints.length) { button.disabled = true; }
-    button.addEventListener("click", function () {
-      if (action === "start") { renderSelection(points[0]); return; }
-      if (action === "end") { renderSelection(points[points.length - 1]); return; }
-      if (action === "previous") { moveTo(snapshotPoints, -1); return; }
-      if (action === "next") { moveTo(snapshotPoints, 1); return; }
-      if (action === "previous-trade") { moveTo(tradePoints, -1); return; }
-      if (action === "next-trade") { moveTo(tradePoints, 1); return; }
-      if (action === "previous-position") { moveTo(positionPoints, -1); return; }
-      if (action === "next-position") { moveTo(positionPoints, 1); return; }
-      if (action === "worst") {
-        var worst = points.reduce(function (current, point) {
-          return point.drawdown < current.drawdown ? point : current;
-        }, points[0]);
-        renderSelection(worst);
-      }
-    });
-  });
-  document.querySelectorAll("[data-snapshot-tab]").forEach(function (button) {
-    button.addEventListener("click", function () {
-      var target = button.getAttribute("data-snapshot-tab");
-      document.querySelectorAll("[data-snapshot-tab]").forEach(function (item) {
-        var active = item === button;
-        item.classList.toggle("active", active);
-        item.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      document.querySelectorAll("[data-snapshot-panel]").forEach(function (panel) {
-        panel.classList.toggle(
-          "active", panel.getAttribute("data-snapshot-panel") === target
-        );
-      });
-    });
-  });
-  renderSelection(snapshotPoints[snapshotPoints.length - 1]);
-}());
-</script></section>
-"""
-    )
 
 
 def render_report_from_artifacts(
     run_directory: Path,
     *,
     output_path: Path | None = None,
+    confirmation_outcome: dict | None = None,
 ) -> Path:
     """Read immutable run artifacts and write deterministic standalone HTML."""
 
@@ -1807,6 +1309,7 @@ def render_report_from_artifacts(
             root,
             returns,
             source_return_rows=source_return_rows,
+            execution=_map(_get(config, "backtest", "execution", default={})),
         )
     except (OSError, json.JSONDecodeError, pl.exceptions.PolarsError) as exc:
         raise ReportError(f"cannot read report artifacts: {exc}") from exc
@@ -1915,128 +1418,91 @@ def render_report_from_artifacts(
         else "<p class='empty'>无警告 / No warnings.</p>"
     )
 
+    margin_html = ""
+    diagnostics_path = root / "performance.json"
+    if diagnostics_path.is_file():
+        margin = json.loads(diagnostics_path.read_text(encoding="utf-8")).get("isolated_margin")
+        if margin:
+            margin_html = "<h3>逐仓强平 / Isolated Liquidations</h3>" + _table([
+                ("强平次数 / Forced transfers", _text(margin["liquidations"])),
+                ("强平附加费 / Additional fees (USDT)", _number(margin["liquidation_fees"])),
+                ("穿仓豁免 / Bankruptcy offsets (USDT)", _number(margin["bankruptcy_offsets"])),
+            ]) + ("<p>按标记价格模拟整仓接管，穿仓差额不扣其他仓位。附加费已计入手续费。"
+                  " / Simulated full transfer at mark. Losses are capped per position. "
+                  "Additional charges are included in fees.</p>")
+    funding_html = ""
+    funding_path = root / "funding.json"
+    if funding_path.is_file():
+        evidence = json.loads(funding_path.read_text(encoding="utf-8"))
+        funding_html = "<h3>资金费证据 / Funding Evidence</h3>" + _table([
+            ("已结算现金流 / Settled Cashflow", _number(evidence.get("settled_cashflow"))),
+            ("已结算事件 / Settled Events", _text(evidence.get("settled_events"))),
+            ("未确认义务 / Unconfirmed Obligations", _text(evidence.get("unconfirmed_events"))),
+            ("独立清单的缺失事件 / Missing Obligated Events", _text(evidence.get("missing_obligations"))),
+            ("已提供事件但费率未知 / Provided Events With Unknown Rate", _text(evidence.get("unknown_rates"))),
+            ("源完整性 / Source Completeness", _text(evidence.get("source_completeness"))),
+            ("费率缺失政策 / Missing Rate Policy", _text(evidence.get("rate_missing"))),
+            ("计费缺价政策 / Missing Price Policy", _text(evidence.get("price_missing"))),
+            ("曾持仓但未观察到资金费源事件 / Held Without Observed Source Events", _text(evidence.get("held_without_observed_source_events"))),
+            ("计费估价事件 / Estimated-price Events", _text(evidence.get("estimated_price_events"))),
+            ("处理顺序 / Ordering", _text(evidence.get("ordering"))),
+            ("限制 / Limitations", _text(evidence.get("limitations"))),
+        ]) + '<p><a href="funding.json">Funding summary / 资金费汇总</a> · <a href="tables/funding_events.parquet">Every exact event / 全部精确事件</a></p>'
+    gap_html = ""
+    gap_path = root / "missing_price.json"
+    if gap_path.is_file():
+        gap_summary = json.loads(gap_path.read_text(encoding="utf-8"))
+        counts = gap_summary.get("counts", {})
+        gap_rows = [
+            ("政策 / Policy", _text(gap_summary.get("policy_version"))),
+            ("影响分级 / Impact Classification", _text(gap_summary.get("classification"))),
+            ("研究状态 / Research Status", _text(gap_summary.get("research_status"))),
+            ("最大陈旧敞口 / Maximum Stale Exposure", _number(gap_summary.get("max_stale_exposure"))),
+            ("最大陈旧敞口/净值 / Maximum Stale Exposure/Equity", _percent(gap_summary.get("max_stale_equity_fraction"))),
+            ("最长不可观察秒 / Maximum Unobservable Seconds", _text(gap_summary.get("max_unobservable_seconds"))),
+            ("最长退出延迟秒 / Maximum Exit Delay Seconds", _text(gap_summary.get("max_exit_delay_seconds"))),
+            ("受影响持仓时点比例 / Affected Position Observation Fraction", _percent(gap_summary.get("affected_position_observation_fraction"))),
+            ("待退出 / Pending Exits", _text(gap_summary.get("pending_exits"))),
+        ]
+        for key, label in (
+            ("skipped_instruction", "跳过指令 / Skipped Instructions"),
+            ("delayed_exit", "延迟退出 / Delayed Exits"),
+            ("protection_exit", "保护退出 / Protective Exits"),
+            ("exit_escalation", "退出升级 / Escalated Exits"),
+            ("valuation_fallback", "估值替代 / Valuation Fallbacks"),
+            ("risk_unobservable", "不可观察风险时点 / Unobservable Risk Observations"),
+            ("unconfirmed_funding", "未确认资金费 / Unconfirmed Funding"),
+            ("terminal_open_position", "缺价期末持仓 / Terminal Gap Holdings"),
+        ):
+            gap_rows.append((label, _text(counts.get(key, 0))))
+        gap_html = (
+            "<h3>缺价影响 / Missing Price Impact</h3>" + _table(gap_rows)
+            + "<p>估值替代不代表真实成交；陈旧平线不代表无风险。 / "
+            "Valuation fallback is not a real fill; a stale flat curve does not imply absence of risk.</p>"
+        )
+    allocation_nav = allocation_html = allocation_css = allocation_class = ""
+    recipe = config.get("strategy") or {}
+    if isinstance(recipe, dict) and recipe.get("allocation", {}).get("optimizer") is not None:
+        from bfbt.strategy_research.allocation_reports import allocation_views
+        allocation_root = (output_path or root / "report.html").resolve().parent / "allocation"
+        if not (allocation_root / "summary.json").exists():
+            allocation_views(root / "tables/strategy_events.parquet", allocation_root)
+        allocation_nav = '<button type="button" data-report-target="allocation" aria-selected="false">仓位分配与风险 / Allocation and risk</button>'
+        allocation_class = ' class="risk-allocation-report"'
+        allocation_css = '.risk-allocation-report .report-tabs{min-width:0;max-width:100%;overflow-x:auto}.risk-allocation-report .report-tabs button{flex:0 0 auto}'
+        allocation_html = '<section class="report-view" data-report-view="allocation"><!-- ALLOCATION_INLINE --></section>'
+    confirmation_context=config.get('confirmation')
+    if confirmation_outcome is None and confirmation_context:
+        from bfbt.strategy_research.allocation_reports import confirmation_result
+        allocation_stats=json.loads((allocation_root/'summary.json').read_text()) if allocation_nav else {}
+        confirmation_outcome=confirmation_result(confirmation_context,metrics['performance'],allocation_stats,run_id)
+    confirmation_marker='<!-- CONFIRMATION_INLINE -->' if confirmation_outcome is not None else ''
     document = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>bfbt 回测报告 / Backtest Report {html.escape(run_id)}</title>
 <style>
-:root{{--bg:#f3f5f2;--panel:#ffffff;--panel2:#f7f9f7;--panel3:#edf3ef;
---line:#d3ddd7;--line-soft:#e3e9e5;--text:#1b2722;--muted:#68776f;
---green:#238c72;--green-deep:#e0f1ea;--amber:#cb8930;--blue:#3f709f}}
-*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;background:linear-gradient(180deg,#f8faf7 0,#f2f5f1 100%);
-color:var(--text);font:14px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans SC",sans-serif}}
-button{{font:inherit}}main{{width:min(1660px,calc(100% - 32px));margin:0 auto;padding:22px 0 54px}}
-h1{{font-size:clamp(26px,3vw,40px);line-height:1.08;margin:5px 0}}h2{{font-size:20px;margin:3px 0 14px}}
-h3{{font-size:16px;margin:0}}h4{{font-size:14px;margin:0}}.subtitle,.muted{{color:var(--muted)}}
-.eyebrow{{margin:0;color:var(--green);font-size:10px;font-weight:760;letter-spacing:.15em}}
-.run-id{{font-family:ui-monospace,monospace;color:var(--blue)}}.report-header{{display:flex;
-align-items:flex-end;justify-content:space-between;gap:24px;padding:6px 4px 13px}}
-.header-context{{display:grid;grid-template-columns:repeat(2,minmax(170px,auto));gap:8px 22px;
-color:var(--muted);font-size:12px}}.header-context span{{display:block;color:var(--text);font-size:13px}}
-.report-nav{{position:sticky;top:0;z-index:20;display:flex;gap:6px;padding:8px;margin-bottom:10px;align-items:center;justify-content:space-between;
-background:rgba(248,250,247,.94);border:1px solid var(--line);border-radius:13px;
-backdrop-filter:blur(14px)}}.report-nav button,.chart-toolbar button,.audit-tabs button{{border:1px solid
-transparent;background:transparent;color:var(--muted);border-radius:9px;padding:8px 13px;cursor:pointer}}
-.report-nav button:hover,.chart-toolbar button:hover,.audit-tabs button:hover{{color:var(--text);background:var(--panel3)}}
-.report-nav button.active{{color:#fff;background:var(--green);font-weight:720}}
-.report-tabs{{display:flex;gap:5px;min-width:max-content}}.nav-kpis{{display:grid;grid-template-columns:repeat(4,minmax(105px,1fr));gap:0;margin-left:auto}}
-.nav-kpis .kpi{{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 12px;background:transparent;border:0;border-left:1px solid var(--line-soft);border-radius:0}}
-.nav-kpis .kpi span{{font-size:10px;white-space:nowrap}}.nav-kpis .kpi small{{display:none}}.nav-kpis .kpi strong{{font-size:14px;margin:0;color:var(--text);white-space:nowrap}}
-.report-view{{display:none}}.report-view.active{{display:block}}
-.local-nav{{display:flex;gap:5px;margin:0 0 10px;padding:5px;background:#fff;border:1px solid var(--line);border-radius:11px}}
-.local-nav button{{border:0;background:transparent;color:var(--muted);border-radius:8px;padding:8px 13px;cursor:pointer}}
-.local-nav button:hover{{background:var(--panel3);color:var(--text)}}.local-nav button.active{{background:var(--green-deep);color:#276f5e;font-weight:700}}
-.local-panel{{display:none}}.local-panel.active{{display:block}}.local-panel.card{{margin:0}}.kpis{{display:grid;
-grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 12px}}
-.kpi,.card{{background:var(--panel);border:1px solid var(--line-soft);border-radius:14px}}
-.kpi{{padding:15px 17px}}.kpi span{{display:block;color:var(--muted);font-size:12px}}
-.kpi small{{display:block}}.kpi strong{{display:block;margin-top:6px;font-size:22px;font-weight:650}}
-.card{{padding:20px;margin:12px 0;overflow:hidden}}.section-heading,.chart-heading,.snapshot-heading,
-.selected-heading{{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}}
-.pill,.status-chip{{background:var(--green-deep);color:#276f5e;border:1px solid #b9dacf;
-border-radius:999px;padding:5px 10px;height:max-content;font-size:11px;white-space:nowrap}}
-.description{{font-size:15px;max-width:900px}}.formula{{background:var(--panel2);border-left:3px solid
-var(--green);padding:13px 15px;margin:15px 0}}.formula span{{display:block;color:var(--muted);font-size:11px}}
-.formula code{{display:block;margin-top:5px;color:#276f5e;white-space:normal;overflow-wrap:anywhere}}
-table{{border-collapse:collapse;width:100%}}th,td{{padding:8px 10px;border-bottom:1px solid var(--line-soft);
-text-align:left;vertical-align:top;overflow-wrap:anywhere}}.definition th{{color:var(--muted);width:38%}}
-.metric-groups{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}}
-.metric-group{{background:var(--panel2);border-radius:11px;padding:12px}}.flow{{display:grid;
-grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:15px 0}}.flow div{{background:var(--panel2);
-border:1px solid var(--line-soft);border-radius:10px;padding:11px;display:flex;gap:9px}}
-.flow b{{display:grid;place-items:center;flex:0 0 24px;height:24px;border-radius:50%;background:var(--green-deep);
-color:#276f5e}}.flow span{{font-size:12px}}.notice{{border:1px solid #ead9b7;background:#fff8ea;
-color:#795c28;border-radius:10px;padding:11px 13px}}.table-wrap,.snapshot-table-host{{width:100%;overflow:visible}}
-.data-table{{width:100%;table-layout:auto}}.data-table th{{color:var(--muted);font-size:11px;white-space:normal}}
-.data-table td{{white-space:normal;font-variant-numeric:tabular-nums;font-size:12px}}
-.empty{{color:var(--muted);font-style:italic}}details.card{{padding:0}}details.card>summary{{cursor:pointer;
-padding:17px 19px;font-size:15px;font-weight:680;list-style:none}}details.card>summary::-webkit-details-marker{{display:none}}
-details.card>summary::after{{content:"＋";float:right;color:var(--green)}}details.card[open]>summary::after{{content:"－"}}
-details.card[open]>summary{{border-bottom:1px solid var(--line-soft)}}.details-body{{padding:18px 19px}}
-.subsection{{margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)}}
-.subsection>h3{{margin-bottom:9px}}.strategy-line{{font-size:16px}}
-.parameter-grid .definition tbody,.overview-grid .definition tbody{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}}
-.parameter-grid .definition tr,.overview-grid .definition tr{{display:grid;grid-template-columns:minmax(150px,38%) minmax(0,1fr);background:var(--panel2);border:1px solid var(--line-soft);border-radius:8px}}
-.parameter-grid .definition th,.parameter-grid .definition td,.overview-grid .definition th,.overview-grid .definition td{{width:auto;border:0;padding:7px 9px}}
-.content-divider{{margin:18px 0 8px;padding-top:14px;border-top:1px solid var(--line-soft)}}
-.focus-card{{padding:14px}}.chart-heading{{align-items:flex-end}}
-.chart-legend{{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted);font-size:12px;white-space:nowrap}}
-.chart-legend span{{display:flex;align-items:center;gap:6px}}.chart-legend i{{display:inline-block}}
-.legend-line{{width:20px;height:2px;background:var(--green)}}.legend-event{{width:7px;height:7px;border-radius:50%;
-background:var(--amber)}}.legend-selected{{width:9px;height:9px;border:2px solid var(--amber);border-radius:50%}}
-.chart-workbench{{display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:10px;margin-top:8px;align-items:stretch}}
-.chart-main,.selection-panel,.snapshot-block{{min-width:0;background:var(--panel2);border:1px solid var(--line-soft);
-border-radius:12px}}.chart-main{{padding:8px}}.chart-toolbar{{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}}
-.toolbar-group{{display:flex;align-items:center;gap:3px;padding:3px;background:#fff;border:1px solid var(--line-soft);border-radius:9px}}
-.toolbar-group>span{{padding:0 5px;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.06em}}
-.chart-toolbar button{{padding:6px 9px;font-size:11px;border-color:transparent;background:var(--panel2)}}
-.chart-toolbar button:disabled{{opacity:.35;cursor:not-allowed}}.chart-shell{{position:relative;
-min-height:330px}}svg{{display:block;width:100%;height:auto;min-height:330px}}.chart-tooltip{{position:absolute;
-z-index:5;max-width:320px;background:#ffffff;border:1px solid #aebdb5;border-radius:8px;padding:7px 9px;
-font-size:11px;pointer-events:none;box-shadow:0 8px 28px rgba(31,51,42,.14)}}.chart-overlay{{cursor:crosshair}}
-.selection-panel{{display:flex;flex-direction:column;padding:14px;align-self:stretch}}
-.point-kpis{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(58px,1fr);
-flex:1;gap:8px;margin:11px 0 0}}.point-kpis>div{{background:var(--panel3);border:1px solid var(--line-soft);
-border-radius:9px;padding:11px}}.point-kpis .point-time-card{{grid-column:span 2}}
-.point-kpis .point-wide{{grid-column:span 2}}.point-kpis span{{display:block;color:var(--muted);font-size:11px;line-height:1.35}}
-.point-kpis strong{{display:block;font-size:14px;margin-top:2px;overflow-wrap:anywhere}}
-.point-kpis .point-primary strong{{font-size:15px}}.selected-heading h3{{font-size:18px}}
-.snapshot-heading{{align-items:flex-end;
-margin:11px 2px 7px}}.snapshot-heading p{{margin:0}}.snapshot-primary-grid{{display:grid;
-grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}.snapshot-block{{padding:10px}}
-.snapshot-block-title{{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px}}
-.snapshot-block-title span{{color:var(--muted);font-size:10px}}.snapshot-empty{{margin:12px 2px}}
-.audit-tabs{{display:flex;gap:5px;margin-top:12px;border-bottom:1px solid var(--line-soft)}}
-.audit-tabs button{{border-radius:8px 8px 0 0;font-size:11px}}.audit-tabs button.active{{color:var(--text);
-background:var(--panel3);border-color:var(--line-soft);border-bottom-color:var(--panel3)}}
-.audit-panel{{display:none;padding:12px;background:var(--panel3);border:1px solid var(--line-soft);
-border-top:0;border-radius:0 0 10px 10px}}.audit-panel.active{{display:block}}.snapshot-marker{{pointer-events:none}}
-.secondary-grid{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
-.secondary-grid>.card{{margin:0}}footer{{color:var(--muted);font-size:11px;margin-top:18px;padding:0 4px}}
-@media(max-width:1180px){{.chart-workbench{{grid-template-columns:1fr}}.selection-panel{{width:100%;height:auto}}
-.selection-panel>.point-kpis{{grid-template-columns:repeat(6,minmax(0,1fr))}}
-.point-kpis .point-time-card,.point-kpis .point-wide{{grid-column:span 2}}}}
-@media(max-width:900px){{main{{width:min(100% - 20px,1660px);padding-top:12px}}.report-header{{display:block}}
-.header-context{{margin-top:12px}}.kpis,.metric-groups,.flow,.secondary-grid{{grid-template-columns:1fr 1fr}}
-.parameter-grid .definition tbody,.overview-grid .definition tbody{{grid-template-columns:1fr}}
-.snapshot-primary-grid{{grid-template-columns:1fr}}.chart-heading{{display:block}}.chart-legend{{margin-top:10px}}
-.selection-panel{{display:block}}.selection-panel>.point-kpis{{margin:11px 0}}}}
-@media(max-width:680px){{main{{width:calc(100% - 12px)}}h1{{font-size:27px}}.report-header{{padding:8px 4px 14px}}
-.header-context,.kpis,.metric-groups,.flow,.secondary-grid{{grid-template-columns:1fr}}.report-nav{{display:block;border-radius:10px}}
-.report-tabs,.local-nav{{overflow-x:auto}}.local-nav button{{flex:0 0 auto}}.report-nav button{{flex:0 0 auto}}.nav-kpis{{grid-template-columns:repeat(2,1fr);margin:7px 0 0}}
-.nav-kpis .kpi{{border-top:1px solid var(--line-soft);border-left:0;padding:4px 8px}}.card{{padding:14px;border-radius:11px}}
-.focus-card{{padding:12px}}.chart-toolbar{{overflow-x:auto;flex-wrap:nowrap}}.chart-toolbar button{{flex:0 0 auto}}
-.chart-shell,svg{{min-height:230px}}.point-kpis{{grid-template-columns:1fr 1fr}}.audit-tabs{{overflow-x:auto}}
-.audit-tabs button{{flex:0 0 auto}}.data-table thead{{display:none}}.data-table,.data-table tbody,
-.data-table tr,.data-table td{{display:block;width:100%}}.data-table tr{{padding:7px 0;border-bottom:1px solid var(--line)}}
-.data-table td{{display:grid;grid-template-columns:minmax(118px,40%) minmax(0,1fr);gap:8px;border:0;
-padding:4px 3px;text-align:right}}.data-table td::before{{content:attr(data-label);color:var(--muted);
-font-size:10px;text-align:left}}.definition tr{{display:grid;grid-template-columns:1fr}}.definition th,
-.definition td{{display:block;width:100%}}.definition th{{padding-bottom:2px;border-bottom:0}}.definition td{{padding-top:2px}}
-.section-heading,.snapshot-heading{{display:block}}.pill{{display:inline-block;margin-top:8px}}}}
-@media print{{body{{background:#fff;color:#111}}main{{width:100%;padding:0}}.report-nav{{display:none}}
-.report-view,.local-panel{{display:block!important}}.card,.kpi{{break-inside:avoid;background:#fff;border-color:#ccc}}}}
-</style></head><body><main>
+{WORKBENCH_CSS}{allocation_css}</style></head><body{allocation_class}><main>
 <header class="report-header"><div><p class="eyebrow">BFBT · {REPORT_VERSION}</p>
 <h1>回测报告 / Backtest Report</h1>
 <p class="subtitle">运行编号 / Run ID <span class="run-id">{html.escape(run_id)}</span></p></div>
@@ -2045,12 +1511,13 @@ font-size:10px;text-align:left}}.definition tr{{display:grid;grid-template-colum
 <nav class="report-nav" aria-label="报告页面 / Report pages">
 <div class="report-tabs"><button type="button" class="active" data-report-target="analysis" aria-selected="true">走势与交易 / Analysis</button>
 <button type="button" data-report-target="strategy" aria-selected="false">策略说明 / Strategy</button>
-<button type="button" data-report-target="details" aria-selected="false">完整记录 / Details</button></div>
+<button type="button" data-report-target="details" aria-selected="false">完整记录 / Details</button>{allocation_nav}</div>
 <div class="nav-kpis">{cards}</div>
 </nav>
 <section class="report-view active" data-report-view="analysis">
-{_interactive_html(interactive_payload)}
+{confirmation_marker}{_interactive_html(interactive_payload)}
 </section>
+{allocation_html}
 <section class="report-view" data-report-view="strategy">
 <div class="local-workspace">
 <nav class="local-nav" aria-label="策略说明分类 / Strategy sections">
@@ -2059,7 +1526,7 @@ font-size:10px;text-align:left}}.definition tr{{display:grid;grid-template-colum
 <button type="button" data-local-target="risk" aria-selected="false">仓位与风险 / Position & Risk</button>
 </nav>
 <div class="local-panel active" data-local-panel="factor">{_factor_html(factor_name, definition)}</div>
-<div class="local-panel" data-local-panel="execution">{_execution_html(config, timestamps[-1])}</div>
+<div class="local-panel" data-local-panel="execution">{_execution_html(config, timestamps[-1])}{_strategy_recipe_html(config)}</div>
 <div class="local-panel" data-local-panel="risk">{_v2_audit_html(config)}</div>
 </div></section>
 <section class="report-view" data-report-view="details">
@@ -2085,62 +1552,36 @@ font-size:10px;text-align:left}}.definition tr{{display:grid;grid-template-colum
 Positions remaining at the final valuation timestamp; no forced close is implied.</p>
 {position_table}</section>
 <section class="local-panel card" data-local-panel="warnings">
-<p class="eyebrow">WARNINGS</p><h2>运行警告 / Run Warnings</h2>{warning_html}</section>
+<p class="eyebrow">WARNINGS</p><h2>运行警告 / Run Warnings</h2>{warning_html}{margin_html}{gap_html}{funding_html}</section>
 </div></section>
 <footer>由不可变运行产物确定性生成。收益不构成投资建议。 /
 Deterministically generated from immutable run artifacts. Not investment advice.</footer>
-<script>
-(function () {{
-  "use strict";
-  var buttons = document.querySelectorAll("[data-report-target]");
-  var views = document.querySelectorAll("[data-report-view]");
-  function activate(name, updateHash) {{
-    var exists = false;
-    views.forEach(function (view) {{
-      var active = view.getAttribute("data-report-view") === name;
-      view.classList.toggle("active", active);
-      if (active) {{ exists = true; }}
-    }});
-    if (!exists) {{ name = "analysis"; return activate(name, updateHash); }}
-    buttons.forEach(function (button) {{
-      var active = button.getAttribute("data-report-target") === name;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-selected", active ? "true" : "false");
-    }});
-    if (updateHash && window.history && window.history.replaceState) {{
-      window.history.replaceState(null, "", "#" + name);
-    }}
-    window.scrollTo({{ top: 0, behavior: "instant" }});
-  }}
-  buttons.forEach(function (button) {{
-    button.addEventListener("click", function () {{
-      activate(button.getAttribute("data-report-target"), true);
-    }});
-  }});
-  document.querySelectorAll(".local-workspace").forEach(function (workspace) {{
-    var localButtons = workspace.querySelectorAll("[data-local-target]");
-    var localPanels = workspace.querySelectorAll("[data-local-panel]");
-    localButtons.forEach(function (button) {{
-      button.addEventListener("click", function () {{
-        var target = button.getAttribute("data-local-target");
-        localButtons.forEach(function (item) {{
-          var active = item === button;
-          item.classList.toggle("active", active);
-          item.setAttribute("aria-selected", active ? "true" : "false");
-        }});
-        localPanels.forEach(function (panel) {{
-          panel.classList.toggle(
-            "active", panel.getAttribute("data-local-panel") === target
-          );
-        }});
-      }});
-    }});
-  }});
-  activate(window.location.hash.slice(1) || "analysis", false);
-}}());
-</script></main></body></html>
+{WORKBENCH_TABS}</main></body></html>
 """
     destination = (output_path or root / "report.html").resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     write_html_variants(destination, document)
+    if allocation_nav or confirmation_outcome is not None:
+        import shutil
+        from bfbt.reports.locales import variant_path
+        from bfbt.strategy_research.allocation_reports import embed_fragment, confirmation_html
+        for locale in ('en','zh-CN'):
+            variant=variant_path(destination,locale)
+            if confirmation_outcome is not None:
+                variant.write_text(variant.read_text().replace('<!-- CONFIRMATION_INLINE -->',confirmation_html(confirmation_outcome,locale)))
+            if allocation_nav:
+                embed_fragment(variant,allocation_root/f'view.{locale}.fragment')
+        if destination not in {variant_path(destination,'en'),variant_path(destination,'zh-CN')}:
+            shutil.copyfile(variant_path(destination,'en'),destination)
     return destination
+
+
+def _strategy_recipe_html(config):
+    strategy = config.get("strategy")
+    if not isinstance(strategy, dict): return ""
+    value = html.escape(json.dumps(strategy,ensure_ascii=False,sort_keys=True,indent=2))
+    return ('<section class="panel"><h2>策略规则 / Strategy recipe</h2>'
+            '<p>规则依据可用信号及实际账户状态产生请求；成交、费用和风险仲裁由 Event 执行。 / '
+            'Rules request actions from causal signals and actual account state; native Event owns fills, costs and risk arbitration.</p>'
+            '<a href="tables/strategy_events.parquet">完整规则审计 / Complete rule audit</a>'
+            '<pre style="white-space:pre-wrap">'+value+'</pre></section>')

@@ -5,7 +5,14 @@ Event engines. It does not embed a particular language model and does not accept
 Python as its public API. An integrating Agent translates natural language into a strict contract;
 BFBT decides whether that contract is complete, safe, authorized, and supported.
 
-## Workflow
+The [signal strategy workflow](../reference/strategy_research.zh-CN.md) is available as
+`bfbt agent strategy` and `bfbt research strategy`. Its versioned request/plan/job contracts bind
+saved native factors or A47 OOS predictions, reviewed rules, finite Event experiments, real Event
+candidate selection and independent confirmation. Fixed Matrix prediction baselines are optional.
+A43 v1 routes and Matrix-bound promotion below remain compatible and are specific to that route.
+Runtime management, member policies and deployment remain separate management responsibilities.
+
+## A43 v1 workflow
 
 ```text
 natural-language request
@@ -21,8 +28,22 @@ natural-language request
 ```
 
 The route is objective-dependent. Factor diagnostics stop after Quick Research; portfolio research
-stops after Fast Matrix; formal backtests require the complete route and a human selection. Result
+stops after Fast Matrix; formal backtests on this A43 route require the complete route and a human selection. Result
 queries can only cite exact, hash-verified references supplied in the intent.
+
+## Relationship to the full component architecture
+
+The sequence above describes A43's implemented recorded control-plane route, not every component
+of BFBT. The [architecture overview](architecture.md) also includes optional multifactor modeling
+and portfolio review/freeze. A47 exposes these through dedicated application/CLI operations:
+rolling equal-weight/OLS/Ridge → prediction evidence → baseline rules → human review/adjustment
+→ frozen configuration → existing portfolio builder/TargetSchedule → Fast Matrix.
+
+Those operations are not automatically inserted into `AgentWorkflowJob` stages. An external Agent
+can assist with their explicit contracts and separate authorizations, but the current general job
+schema does not automatically train or select models. The new portfolio review also does not
+replace the existing later human promotion decision for Event. See the
+[multifactor reference](../reference/multifactor_research.md) for actual commands and evidence.
 
 ## Contracts and failure boundaries
 

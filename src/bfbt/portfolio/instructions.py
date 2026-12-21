@@ -1,4 +1,4 @@
-"""Incremental V2 position instructions and simple-cross capital state."""
+"""Incremental Event position instructions and cross or isolated capital state."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ _EXTERNAL_EXECUTION_SCHEMA = {
 
 
 class PositionInstructionError(ValueError):
-    """A V2 sizing decision cannot be represented safely."""
+    """An Event sizing decision cannot be represented safely."""
 
 
 class PositionStateBudgetExceeded(PositionInstructionError):
@@ -87,6 +87,7 @@ class PositionState:
     quantity: float
     average_entry_price: float
     consecutive_adds: int
+    collateral: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,12 @@ class IncrementalPositionEngine:
         self.constraints = constraints
         self.holding = holding or HoldingPolicyConfig()
         self.capital = capital
+        self.isolated = capital.isolated
+        self._state_schema = dict(_POSITION_STATE_SCHEMA)
+        if self.isolated:
+            self._state_schema["isolated_collateral"] = pl.Float64
+        self.loss_offsets: dict[str, float] = {}
+        self.open_valuation: dict[str, float] = {}
         self.leverage = leverage
         self.run_id = run_id
         self.max_position_state_rows = max_position_state_rows
@@ -255,13 +262,15 @@ class IncrementalPositionEngine:
                 f"max_position_state_rows={self.max_position_state_rows}"
             )
         names = set(checkpoint.positions.columns)
-        missing = set(_POSITION_STATE_SCHEMA) - names
+        if ("isolated_collateral" in names) != bool(self.isolated):
+            raise PositionInstructionError("checkpoint margin model mismatch")
+        missing = set(self._state_schema) - names
         if missing:
             raise PositionInstructionError(
                 f"checkpoint is missing columns: {sorted(missing)}"
             )
         positions: dict[str, PositionState] = {}
-        for row in checkpoint.positions.select(list(_POSITION_STATE_SCHEMA)).to_dicts():
+        for row in checkpoint.positions.select(list(self._state_schema)).to_dicts():
             symbol = str(row["symbol"])
             if symbol in positions:
                 raise PositionInstructionError("checkpoint contains duplicate symbols")
@@ -276,7 +285,10 @@ class IncrementalPositionEngine:
                 or adds < 1
             ):
                 raise PositionInstructionError("checkpoint contains invalid position state")
-            positions[symbol] = PositionState(quantity, average, adds)
+            collateral = float(row.get("isolated_collateral", 0.0))
+            if not isfinite(collateral):
+                raise PositionInstructionError("invalid isolated collateral")
+            positions[symbol] = PositionState(quantity, average, adds, collateral)
         if self.sizing.mode == "rolling_margin":
             if checkpoint.rolling_margin is None or checkpoint.rolling_margin <= 0:
                 raise PositionInstructionError("rolling checkpoint is missing current margin")
@@ -316,6 +328,7 @@ class IncrementalPositionEngine:
                 "quantity": state.quantity,
                 "average_entry_price": state.average_entry_price,
                 "consecutive_adds": state.consecutive_adds,
+                **({"isolated_collateral": state.collateral} if self.isolated else {}),
             }
             for symbol, state in sorted(self._state.positions.items())
         ]
@@ -323,7 +336,7 @@ class IncrementalPositionEngine:
             cash_balance=self._state.cash_balance,
             sequence=self._state.sequence,
             last_decision_time=self._state.last_decision_time,
-            positions=_frame(rows, _POSITION_STATE_SCHEMA),
+            positions=_frame(rows, self._state_schema),
             rolling_margin=self._state.rolling_margin,
             rolling_active_margin=self._state.rolling_active_margin,
             rolling_round_net_pnl=self._state.rolling_round_net_pnl,
@@ -365,6 +378,10 @@ class IncrementalPositionEngine:
         ):
             if symbol is None or symbol not in self._state.positions:
                 raise PositionInstructionError("rolling cashflow requires the held symbol")
+        if self.isolated:
+            if symbol not in self._state.positions:
+                raise PositionInstructionError("isolated funding requires an open position")
+            self._state.positions[symbol].collateral += value
         self._state.cash_balance += value
         if (
             self.sizing.mode == "rolling_margin"
@@ -849,6 +866,8 @@ class IncrementalPositionEngine:
         batch_turnover: float,
         close_turnover: float,
     ) -> tuple[float, list[V2ReasonCode]]:
+        if self.isolated and sizing_equity <= EPSILON:
+            return 0.0, [V2ReasonCode.REJECTED_INSUFFICIENT_MARGIN]
         if abs(opening_leg) <= EPSILON:
             return 0.0, []
         old_state = self._state.positions.get(symbol)
@@ -919,6 +938,18 @@ class IncrementalPositionEngine:
         current_equity = self._state.cash_balance + unrealized
         net = sum(notionals.values())
         used_margin = gross / self.leverage
+        if self.isolated:
+            # Do not rehypothecate collateral or unrealized gains. A reversal
+            # releases the old bucket and realizes its PnL before sizing the new leg.
+            current_equity = self._state.cash_balance
+            used_margin = sum(pos.collateral for pos in self._state.positions.values())
+            prior = self._state.positions.get(symbol)
+            old = prior.quantity * marks[symbol] if prior else 0.0
+            if prior and old * post_symbol_notional < 0:
+                used_margin -= prior.collateral
+                current_equity += prior.quantity * (marks[symbol] - prior.average_entry_price)
+                old = 0.0
+            used_margin += abs(post_symbol_notional - old) / self.leverage
         violations: list[V2ReasonCode] = []
         if (
             self.constraints.max_symbol_notional is not None
@@ -988,10 +1019,28 @@ class IncrementalPositionEngine:
         )
         return (close_quantity + rounded_open) * price
 
+    def isolated_position(self, symbol: str) -> dict:
+        state = self._state.positions[symbol]
+        return dict(symbol=symbol, quantity=state.quantity,
+                    average_entry_price=state.average_entry_price,
+                    isolated_collateral=state.collateral)
+
+    def liquidate(self, symbol: str, price: float) -> float:
+        """Close exactly one bucket. Fees are paid from that bucket before release."""
+        if not self.isolated or not isfinite(price) or price <= 0:
+            raise PositionInstructionError("invalid isolated liquidation")
+        delta = -self._state.positions[symbol].quantity * price
+        penalty = abs(delta) * self.isolated.liquidation_fee_rate
+        self._execute(
+            symbol=symbol, delta_notional=delta, price=price, liquidation_fee=penalty
+        )
+        return penalty
+
     def _execute(
-        self, *, symbol: str, delta_notional: float, price: float
+        self, *, symbol: str, delta_notional: float, price: float,
+        liquidation_fee: float = 0.0,
     ) -> tuple[float, float]:
-        if abs(delta_notional) <= EPSILON:
+        if abs(delta_notional) <= EPSILON and not (self.isolated and delta_notional):
             return 0.0, 0.0
         old = self._state.positions.get(symbol)
         old_quantity = 0.0 if old is None else old.quantity
@@ -1021,6 +1070,23 @@ class IncrementalPositionEngine:
             )
         fee_value = abs(delta_notional) * self._fee_rate
         slip_value = abs(delta_notional) * self._slippage_rate
+        collateral = 0.0
+        if self.isolated:
+            collateral = old.collateral if old else 0.0
+            fee_value += liquidation_fee
+            if old and old_quantity * delta_quantity < 0:
+                released = collateral * (closed_quantity / abs(old_quantity))
+                collateral -= released
+                closing_cost = closed_quantity * price * self._cost_rate + liquidation_fee
+                # A gap through bankruptcy cannot draw on idle cash or a peer.
+                shortfall = max(0.0, closing_cost - realized - released)
+                if shortfall:
+                    self.loss_offsets[symbol] = self.loss_offsets.get(symbol, 0.0) + shortfall
+                    realized += shortfall
+                if old_quantity * new_quantity < 0:
+                    collateral = abs(new_quantity * price) / self.leverage
+            else:
+                collateral += abs(delta_notional) / self.leverage
         self._state.cash_balance += realized - fee_value - slip_value
         if self.sizing.mode == "rolling_margin":
             if old is None and abs(new_quantity) > EPSILON:
@@ -1049,6 +1115,7 @@ class IncrementalPositionEngine:
             quantity=new_quantity,
             average_entry_price=average,
             consecutive_adds=adds,
+            collateral=collateral,
         )
         return fee_value, slip_value
 
@@ -1091,19 +1158,26 @@ class IncrementalPositionEngine:
         slippage_cost: float,
     ) -> AccountSnapshot:
         notionals = self._notionals(marks)
-        unrealized = sum(
-            state.quantity * (marks[symbol] - state.average_entry_price)
-            for symbol, state in self._state.positions.items()
-        )
+        unrealized = 0.0
+        for symbol, state in self._state.positions.items():
+            pnl = state.quantity * (self.open_valuation.get(symbol, marks[symbol]) - state.average_entry_price)
+            # Newly opened positions are tested immediately after the execution batch.
+            if self.isolated and self.open_valuation:
+                pnl = max(pnl, -state.collateral)
+            unrealized += pnl
         equity = self._state.cash_balance + unrealized
-        if not isfinite(equity) or equity <= 0:
+        if self.isolated and not self._state.positions and abs(equity) <= EPSILON * 2:
+            equity = 0.0
+        if not isfinite(equity) or equity < 0 or (equity == 0 and not self.isolated):
             raise PositionInstructionError("equity became non-positive")
         gross = sum(abs(value) for value in notionals.values())
         net = sum(notionals.values())
         used = gross / self.leverage
-        available = max(
-            0.0, equity - used - self.capital.reserved_cost_buffer
-        )
+        balance = equity
+        if self.isolated:
+            used = sum(pos.collateral for pos in self._state.positions.values())
+            balance = self._state.cash_balance
+        available = max(0.0, balance - used - self.capital.reserved_cost_buffer)
         return AccountSnapshot(
             timestamp=timestamp,
             cash_balance=self._state.cash_balance,
@@ -1135,7 +1209,7 @@ class IncrementalPositionEngine:
                     "average_entry_price": state.average_entry_price,
                     "unrealized_pnl": state.quantity
                     * (mark - state.average_entry_price),
-                    "used_margin": abs(signed_notional) / self.leverage,
+                    "used_margin": state.collateral if self.isolated else abs(signed_notional) / self.leverage,
                     "consecutive_adds": state.consecutive_adds,
                     "run_id": self.run_id,
                 }

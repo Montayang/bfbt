@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Mapping, Any
 
 import polars as pl
+from bfbt.engine.fast_matrix.partitioned import PartitionedTable
 
 
 @dataclass(frozen=True)
@@ -23,11 +24,20 @@ class MatrixCheckpoint:
 
 
 @dataclass(frozen=True)
+class GapMatrixCheckpoint(MatrixCheckpoint):
+    """JSON-serializable causal continuation, never accepted by the legacy kernel."""
+
+    gap_state: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
 class MatrixResult:
     run_id: str
     result_hash: str
-    returns: pl.DataFrame
-    rebalance_summary: pl.DataFrame
+    returns: pl.DataFrame | PartitionedTable
+    rebalance_summary: pl.DataFrame | PartitionedTable
     checkpoint: MatrixCheckpoint
     warnings: tuple[str, ...]
     diagnostics: Mapping[str, object]
+    gap_audit: pl.DataFrame | PartitionedTable | None = None
+    missing_price_summary: Mapping[str, object] | None = None

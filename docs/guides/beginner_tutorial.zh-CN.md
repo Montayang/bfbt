@@ -14,6 +14,11 @@
 如果你已经熟悉命令行和数据版本，请阅读更完整的
 [`user_manual.zh-CN.md`](user_manual.zh-CN.md)。
 
+这个固定小样本用于学习“数据 → 配置 → 执行 → 证据”，不是完整因子筛选教程。之后可按
+[架构概览](../design/architecture.zh-CN.md)选择 Quick Research、可选的
+[多因子建模](../reference/multifactor_research.zh-CN.md)、组合人工审阅和 Fast Matrix，再做
+新策略的正式确认。仅复现本教程时，不必额外运行这些研究步骤。
+
 ## 最终会得到什么
 
 完成后会得到一个回测目录，其中包括：

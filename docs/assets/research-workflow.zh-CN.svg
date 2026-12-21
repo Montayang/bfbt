@@ -1,77 +1,72 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="920" viewBox="0 0 1100 920" role="img" aria-labelledby="title desc">
-  <title id="title">BFBT 研究工作流</title>
-  <desc id="desc">白底流程图：从自然语言研究想法经过研究口径确认、Quick Research、Fast Matrix、人工选择、Event 引擎正式回测，最终形成可审计证据。</desc>
-  <defs>
-    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
-      <path d="M0 0L9 4.5L0 9Z" fill="#68776f"/>
-    </marker>
-  </defs>
-
-  <rect width="1100" height="920" fill="#ffffff"/>
-
-  <g fill="none" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)">
-    <path d="M550 100V145"/>
-    <path d="M550 225V260"/>
-    <path d="M550 340V375"/>
-    <path d="M550 455V500"/>
-    <path d="M550 620V665"/>
-    <path d="M550 760V805"/>
-    <path d="M680 560H835"/>
-    <path d="M420 560H150V185H310"/>
-  </g>
-
-  <g font-family="system-ui,-apple-system,'Segoe UI',sans-serif" text-anchor="middle">
-    <g>
-      <rect x="310" y="30" width="480" height="70" rx="10" fill="#edf3ef" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="72" fill="#1b2722" font-size="21" font-weight="700">自然语言研究想法</text>
-    </g>
-
-    <g>
-      <rect x="310" y="145" width="480" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="178" fill="#1b2722" font-size="21" font-weight="700">确认研究口径</text>
-      <text x="550" y="205" fill="#68776f" font-size="14">数据 · 时钟 · 仓位 · 成本 · 风险 · 身份</text>
-    </g>
-
-    <g>
-      <rect x="310" y="260" width="480" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="293" fill="#1b2722" font-size="21" font-weight="700">Quick Research</text>
-      <text x="550" y="320" fill="#68776f" font-size="14">IC · 分层 · 覆盖率 · 换手 · 不模拟账户</text>
-    </g>
-
-    <g>
-      <rect x="310" y="375" width="480" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="408" fill="#1b2722" font-size="21" font-weight="700">Fast Matrix</text>
-      <text x="550" y="435" fill="#68776f" font-size="14">组合路径 · 成本 · 资金费 · 估值</text>
-    </g>
-
-    <g>
-      <path d="M550 500L680 560L550 620L420 560Z" fill="#fff8ea" stroke="#cb8930" stroke-width="2"/>
-      <text x="550" y="553" fill="#1b2722" font-size="18" font-weight="700">用户人工选择</text>
-      <text x="550" y="578" fill="#68776f" font-size="13">是否进入正式回测？</text>
-    </g>
-
-    <g fill="#68776f" font-size="12" font-weight="700">
-      <text x="730" y="548">保留为研究结果</text>
-      <text x="575" y="646" text-anchor="start">进入正式回测</text>
-      <text x="177" y="548">修订</text>
-    </g>
-
-    <g>
-      <rect x="835" y="520" width="225" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="947.5" y="553" fill="#1b2722" font-size="18" font-weight="700">研究结果</text>
-      <text x="947.5" y="578" fill="#68776f" font-size="13">尚未完成正式回测</text>
-    </g>
-
-    <g>
-      <rect x="310" y="665" width="480" height="95" rx="10" fill="#e0f1ea" stroke="#238c72" stroke-width="2.5"/>
-      <text x="550" y="704" fill="#276f5e" font-size="23" font-weight="750">Event 引擎正式回测</text>
-      <text x="550" y="734" fill="#68776f" font-size="14">仓位 · 成交 · 风险退出 · 保证金 · 中断恢复</text>
-    </g>
-
-    <g>
-      <rect x="310" y="805" width="480" height="85" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="840" fill="#1b2722" font-size="20" font-weight="700">可复现结果与审计证据</text>
-      <text x="550" y="867" fill="#68776f" font-size="13">数据版本 · 设置 · 成交 · 持仓 · 风险事件 · 指纹</text>
-    </g>
-  </g>
-</svg>
+<title id="title">BFBT 主要组成与研究工作流</title><desc id="desc">数据与因果因子、Quick Research、可选预测与固定 Matrix 基线、规则和仓位审阅、Event 参数实验、人工选择与独立确认。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#68776f"/></marker></defs>
+<rect width="1100" height="920" fill="white"/><g font-family="system-ui,Arial,sans-serif" fill="#1b2722">
+<text x="30" y="42" font-size="27" font-weight="700">从研究输入到可审计结果</text>
+<text x="30" y="70" font-size="14" fill="#68776f">示例路线 · 按研究问题选择组成 · 建模环节可跳过</text>
+<rect x="25" y="100" width="205" height="680" rx="12" fill="#f7f9f7" stroke="#d3ddd7"/>
+<text x="127.5" y="136" text-anchor="middle" font-size="17" font-weight="700">外部 Agent / CLI</text>
+<text x="127.5" y="168" text-anchor="middle" font-size="14" font-weight="400">审阅研究意图</text>
+<text x="127.5" y="198" text-anchor="middle" font-size="14" font-weight="400">澄清歧义</text>
+<text x="127.5" y="228" text-anchor="middle" font-size="14" font-weight="400">本地行动计划</text>
+<text x="127.5" y="258" text-anchor="middle" font-size="14" font-weight="400">分别授权</text>
+<text x="127.5" y="288" text-anchor="middle" font-size="14" font-weight="400">记录阶段交接</text>
+<text x="127.5" y="318" text-anchor="middle" font-size="14" font-weight="400">按研究问题</text>
+<text x="127.5" y="348" text-anchor="middle" font-size="14" font-weight="400">选择路线。</text>
+<text x="127.5" y="378" text-anchor="middle" font-size="14" font-weight="400">已有策略可以</text>
+<text x="127.5" y="408" text-anchor="middle" font-size="14" font-weight="400">直接使用 Event。</text>
+<text x="127.5" y="438" text-anchor="middle" font-size="14" font-weight="400">多因子已有</text>
+<text x="127.5" y="468" text-anchor="middle" font-size="14" font-weight="400">独立命令入口。</text>
+<rect x="865" y="175" width="210" height="285" rx="12" fill="#f7f9f7" stroke="#d3ddd7"/>
+<text x="970.0" y="211" text-anchor="middle" font-size="17" font-weight="700">研究控制</text>
+<text x="970.0" y="243" text-anchor="middle" font-size="14" font-weight="400">时点化数据</text>
+<text x="970.0" y="273" text-anchor="middle" font-size="14" font-weight="400">显式时钟</text>
+<text x="970.0" y="303" text-anchor="middle" font-size="14" font-weight="400">成熟训练标签</text>
+<text x="970.0" y="333" text-anchor="middle" font-size="14" font-weight="400">留出方法冻结</text>
+<text x="970.0" y="363" text-anchor="middle" font-size="14" font-weight="400">换手与成本审阅</text>
+<text x="970.0" y="393" text-anchor="middle" font-size="14" font-weight="400">候选冻结</text>
+<rect x="865" y="490" width="210" height="290" rx="12" fill="#f7f9f7" stroke="#d3ddd7"/>
+<text x="970.0" y="526" text-anchor="middle" font-size="17" font-weight="700">共享证据</text>
+<text x="970.0" y="558" text-anchor="middle" font-size="14" font-weight="400">配置与数据身份</text>
+<text x="970.0" y="588" text-anchor="middle" font-size="14" font-weight="400">源码与依赖</text>
+<text x="970.0" y="618" text-anchor="middle" font-size="14" font-weight="400">不可变产物</text>
+<text x="970.0" y="648" text-anchor="middle" font-size="14" font-weight="400">checkpoint / 恢复</text>
+<text x="970.0" y="678" text-anchor="middle" font-size="14" font-weight="400">本地双语报告</text>
+<rect x="270" y="100" width="560" height="55" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="125" text-anchor="middle" font-size="19" font-weight="700">研究意图与口径</text>
+<text x="550" y="147" text-anchor="middle" font-size="13" fill="#68776f">问题 · 区间 · 时钟 · 成本 · 待决定事项</text>
+<path d="M550 155V172" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="175" width="560" height="65" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="200" text-anchor="middle" font-size="19" font-weight="700">数据准备与因子输入</text>
+<text x="550" y="222" text-anchor="middle" font-size="13" fill="#68776f">覆盖 → 质量 → 快照 · 时点合约池 · 因果因子</text>
+<path d="M550 240V257" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="260" width="560" height="65" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="285" text-anchor="middle" font-size="19" font-weight="700">Quick Research</text>
+<text x="550" y="307" text-anchor="middle" font-size="13" fill="#68776f">IC / Rank IC · 分层 · 覆盖率 · 排名换手</text>
+<path d="M550 325V342" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="345" width="560" height="75" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="550" y="374" text-anchor="middle" font-size="19" font-weight="700">可选的多因子研究</text>
+<text x="550" y="396" text-anchor="middle" font-size="13" fill="#68776f">等权 / OLS / Ridge · 滚动样本外预测</text>
+<text x="550" y="411" text-anchor="middle" font-size="11" fill="#68776f">可选：已有信号可直接进入规则审阅</text>
+<path d="M550 420V437" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="440" width="560" height="90" rx="10" fill="#fff8ea" stroke="#cb8930" stroke-width="2"/>
+<text x="550" y="469" text-anchor="middle" font-size="19" font-weight="700">可选 Fast Matrix 固定预测基线</text>
+<text x="550" y="491" text-anchor="middle" font-size="13" fill="#68776f">固定映射检验预测经济性，不搜索交易策略</text>
+<text x="550" y="521" text-anchor="middle" font-size="11" fill="#68776f">与统计预测证据一起审阅；已有策略可直接进入 Event</text>
+<path d="M550 530V547" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="550" width="560" height="65" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="575" text-anchor="middle" font-size="19" font-weight="700">规则库＋基础仓位 → 人工审阅／冻结</text>
+<text x="550" y="597" text-anchor="middle" font-size="13" fill="#68776f">周期／条件入场 · 固定／追踪退出 · 有限参数计划</text>
+<path d="M550 615V632" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="635" width="560" height="55" rx="10" fill="#fff8ea" stroke="#cb8930" stroke-width="2"/>
+<text x="550" y="660" text-anchor="middle" font-size="19" font-weight="700">Event 策略与参数实验</text>
+<text x="550" y="682" text-anchor="middle" font-size="13" fill="#68776f">开发／验证区间独立账户，完整候选与审计</text>
+<path d="M550 690V707" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="710" width="560" height="70" rx="10" fill="#e0f1ea" stroke="#238c72" stroke-width="2"/>
+<text x="550" y="739" text-anchor="middle" font-size="19" font-weight="700">人工选择 → 独立 Event 最终检验</text>
+<text x="550" y="761" text-anchor="middle" font-size="13" fill="#68776f">冻结候选和验收条件，再按授权打开留出区间</text>
+<path d="M550 780V807" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="810" width="560" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="839" text-anchor="middle" font-size="19" font-weight="700">可审计的研究与正式证据</text>
+<text x="550" y="861" text-anchor="middle" font-size="13" fill="#68776f">精确数据 / 配置 / 源码 · 模型 · 持仓 · 事件</text>
+</g></svg>

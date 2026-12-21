@@ -16,25 +16,56 @@ USDⓈ-M perpetual futures.
 > sponsored by, or financially connected to Binance. It uses public historical market data only,
 > contains no account client or live-order path, and does not provide investment advice.
 
-## Why three research layers?
+A separate [BTC five-minute prediction study](docs/reference/prediction_btc_5m.zh-CN.md) uses local round outcomes and Share quotes. It has its own execution and payout rules.
+
+## From research inputs to an auditable strategy
 
 ![BFBT research workflow from intent to immutable evidence](docs/assets/research-workflow.svg)
 
-- **Quick Research** evaluates factor information without simulating an account: IC, Rank IC,
-  quantile returns, coverage, and Rank turnover.
-- **Fast Matrix** evaluates conventional cross-sectional portfolios quickly, including valuation,
-  fees, slippage, funding, and turnover. Its outputs remain research results for human review.
-- **Event Engine** performs the detailed formal backtest. It follows account, position, margin,
-  fills, and risk state through time, including path-dependent exits and rolling margin.
-- BFBT keeps exploratory research separate from formal simulation: the user selects promising
-  research results, and strategies that depend on an exact event path move to the Event Engine.
+Quick Research, Fast Matrix and the Event Engine have distinct diagnostic, prediction-benchmark and
+strategy-simulation roles. They work with data preparation, optional multifactor modeling, portfolio
+rules, human decisions and shared evidence infrastructure:
 
-## Explore the three report layers
+| Component | What it does |
+|---|---|
+| Data preparation | Plans local coverage, prepares authorized public history, checks quality and publishes exact dataset snapshots. |
+| Universe, factors and labels | Determines historical eligibility and causal factor inputs, with explicit availability and future-return timing. |
+| Quick Research | Diagnoses factor IC/Rank IC, quantile returns, coverage and Rank turnover without an account simulation. |
+| Optional multifactor research | Compares equal-weight, OLS and Ridge out of sample, retaining rolling coefficients, predictions and model/feature-set increments. |
+| Portfolio rules and human review | Converts scores to holdings through existing selection/weighting rules: baseline → human acceptance or adjustment → frozen configuration. |
+| Fast Matrix | Tests prediction economics through fixed simple mappings with explicit costs; it does not search trading strategies. |
+| Strategy rules and allocation | Choose periodic, buffered or staggered ranks, or conditional entries with fixed or trailing exits. Periodic rank also supports risk and cost constraints. |
+| Event Engine | Runs concrete strategies, parameter experiments and independent final confirmation through native accounts, fills, risk and recovery. |
+| Agent and research controls | Supports reviewed intent, ambiguity/cost checks and separate authorization; multifactor studies add mature-label purge and frozen holdout evaluation. |
+| Artifacts and reports | Preserves exact input/config/source identities, immutable results, recoverable work and evidence-linked reports. |
+
+A typical route is **data → factor diagnostics / optional multifactor predictions → optional fixed Matrix
+baseline → rules and allocation → human review and freeze → Event experiments → human selection →
+independent Event confirmation**. Existing strategies can still use direct Event; legacy reviewed
+portfolio-to-Matrix interfaces remain compatible. See [strategy research](docs/reference/strategy_research.zh-CN.md)
+for the standard Agent surface and natural-language examples.
+
+Portfolio rules produce weights; model coefficients describe factor contributions.
+
+The multifactor route has [dedicated commands and review records](docs/reference/multifactor_research.md).
+It is not automatically inserted into the general Agent's recorded stage sequence. Read the
+[architecture overview](docs/design/architecture.md) for the full component map and boundaries.
+
+## Upgrading an existing study
+
+See the [unreleased changes](CHANGELOG.md#unreleased) and [upgrade guide](docs/reference/research_update.md).
+Refresh the locked environment before running the new allocation tools. Matrix and Event can
+rebuild views separately from the original results. Keep the original run directory and its
+evidence links. Checkpoint compatibility depends on the engine, configuration and data identity.
+
+## Explore the published report examples
 
 BFBT is best understood through the reports it produces. Quick Research tests whether a factor is
 worth pursuing, Fast Matrix evaluates selected portfolio paths after costs, and the Event Engine
 turns a chosen strategy into a formal, trade-level backtest. The reports are complementary rather
-than interchangeable.
+than interchangeable. These three hosted examples illustrate part of the workflow; they are not
+an exhaustive map of the system. Multifactor studies generate their own local parameter and
+prediction reports, and portfolio review produces a frozen decision record.
 
 ![Quick Research, Fast Matrix, and Event Engine reports](docs/assets/three-layer-reports.svg)
 
@@ -58,10 +89,17 @@ not investment advice or promises of future performance.
   and turnover diagnostics.
 - Built-in momentum, reversal, volatility, volume, active-buy, Amihud, EMA, sampled-mean-ratio,
   registered GTJA191 factors, and source-pinned Qlib/`ta` trend-momentum factors.
+- Local-first data requirement planning, resumable preparation and exact snapshot readiness.
+- Rolling equal-weight/OLS/Ridge research with mature-label isolation, paired comparisons,
+  per-block model snapshots, recoverable artifacts and independent bilingual reports.
+- Human-reviewed portfolio rules and frozen configurations feeding the existing target builder
+  and Fast Matrix; accepting the baseline is a valid review decision.
 - Fast Matrix portfolio research with funding and mark-price valuation, costs, checkpoints, and
   comparable research results.
 - Event Engine next-bar execution, explicit fees/slippage/funding, incremental sizing, leverage and
   exposure limits, fixed/trailing exits, rolling margin, and deterministic event priority.
+- Event supports [isolated margin](configs/backtest_event.example.yaml) with mark-based liquidation,
+  per-symbol collateral, explicit penalties and limited loss. Simplified cross remains the default.
 - Bounded-memory full-market execution, atomic checkpoints, failure recovery, and continuous-versus-
   resumed economic equivalence.
 - Immutable success/failure artifacts, source and dependency fingerprints, plus complete trade,
@@ -149,7 +187,10 @@ not duplicated. Compatibility entry pages default to English and link to the Chi
 - [User manual](docs/guides/user_manual.md): commands, configuration, outputs, and troubleshooting.
 - [Custom factor tutorial](docs/guides/custom_factor_tutorial.md): add and research a new
   cross-sectional factor.
-- [Self-guided report tour](showcase/README.md): understand and explore the three report layers.
+- [Multifactor research](docs/reference/multifactor_research.md): rolling predictions, model
+  comparisons and human-reviewed portfolio hand-off.
+- [Architecture overview](docs/design/architecture.md): all major components and their roles.
+- [Self-guided report tour](showcase/README.md): explore published examples and find the other outputs.
 - [Documentation map](docs/README.md): architecture, data contracts, research records, and
   contributor references.
 - [Release and dependency policy](docs/reference/open_source_release.md): locked installs,
@@ -163,3 +204,5 @@ BFBT is released under the [MIT License](LICENSE). Development guidance is in
 [`CONTRIBUTING.md`](CONTRIBUTING.md), the security boundary and private reporting route are in
 [`SECURITY.md`](SECURITY.md), and behavior-level changes are tracked in
 [`CHANGELOG.md`](CHANGELOG.md).
+
+Unified offline Quick reports and saved-result rebuilding: [usage](docs/reference/quick_research_reports.md).

@@ -1,4 +1,4 @@
-"""Crash-recoverable workspace and checkpoint contracts for V2 chunks."""
+"""Crash-recoverable workspace and checkpoint contracts for Event chunks."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _SAFE_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
 
 
 class V2WorkspaceError(RuntimeError):
-    """A V2 workspace cannot be created, resumed, or committed safely."""
+    """An Event workspace cannot be created, resumed, or committed safely."""
 
 
 class V2WorkspaceCorruptionError(V2WorkspaceError):
@@ -328,7 +328,7 @@ class V2ChunkTransaction:
 
 
 class V2ChunkWorkspace:
-    """Durable V2 workspace retained across failures and process restarts."""
+    """Durable Event workspace retained across failures and process restarts."""
 
     def __init__(self, *, output_root: Path, identity: V2ChunkRunIdentity) -> None:
         resolved = output_root.resolve()
@@ -353,7 +353,7 @@ class V2ChunkWorkspace:
                 existing = V2WorkspaceManifest.model_validate_json(marker.read_bytes())
             except (OSError, ValueError) as exc:
                 raise V2WorkspaceCorruptionError(
-                    f"invalid V2 workspace marker: {marker}"
+                    f"invalid Event workspace marker: {marker}"
                 ) from exc
             if existing != expected:
                 raise V2WorkspaceError("workspace identity does not match this run")

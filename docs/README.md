@@ -6,7 +6,22 @@ This page is the English map for BFBT's architecture, contracts, acceptance evid
 records, and user guides. Most detailed engineering records currently retain their original Chinese
 text; filenames, commands, schemas, and immutable identities are language-neutral.
 
+[Research update and compatibility](reference/research_update.md)
+
+## How the pieces fit
+
+The [architecture overview](design/architecture.md) connects data preparation and point-in-time
+factor inputs to Quick Research, optional multifactor predictions, human-reviewed portfolio rules,
+Fast Matrix and Event. Intent/authorization, research governance, immutable artifacts and reports
+span that route. Single-factor research can bypass modeling; an existing strategy can use its
+direct execution entry. The general recorded Agent route and the dedicated multifactor route have
+different current contracts; neither implies automatic candidate selection.
+
+See the [researcher and Agent workflow](guides/prediction_market_workflow.zh-CN.md). The [offline BTC 5m study](reference/prediction_btc_5m.zh-CN.md) and [prediction roadmap](design/prediction_markets.zh-CN.md) describe the separate prediction market route.
+
 ## Start here
+
+- [Event isolated margin example](../configs/backtest_event.example.yaml) and [A60 checks](acceptance/A60.md).
 
 - [No-programming AI Agent guide](guides/ai_agent_guide.md): prepare an Ubuntu server, install BFBT,
   connect an Agent, and complete research through reviewed natural language and staged permission.
@@ -15,15 +30,20 @@ text; filenames, commands, schemas, and immutable identities are language-neutra
   troubleshooting.
 - [Custom factor tutorial](guides/custom_factor_tutorial.md): implement, register, test, and run a
   cross-sectional factor.
-- [Self-guided report tour](../showcase/README.md): explore the Quick Research, Fast Matrix, and
-  Event Engine reports; the optional verified case study is documented separately on that page.
+- [Self-guided report tour](../showcase/README.md): explore three published report examples and
+  locate local multifactor reports, portfolio decisions and the optional verified case study.
 
 ## Architecture and contracts
 
+- [Fast Matrix interactive reports](reference/matrix_reports.md): shared Event workspace,
+  complete paged records and saved-result rebuild for both storage formats.
+
+- [Multifactor research](reference/multifactor_research.md): causal rolling equal-weight/OLS/Ridge
+  predictions and human-reviewed portfolio hand-off to existing Fast Matrix.
 - [Architecture overview](design/architecture.md): module boundaries and end-to-end data flow.
 - [System design](design/system_design.md): goals, timing, correctness constraints, inputs, and
   outputs.
-- [Event Engine design](design/v2_design.md): chronological execution, state, risk, and artifact model.
+- [Event Engine design](design/event.md): chronological execution, state, risk, and artifact model.
 - [Fast Matrix design](design/v5_fast_matrix_engine.md): capability boundary, columnar economics,
   research artifacts, and Event promotion.
 - [Fast Matrix phase-two design](design/fast_matrix_phase2.md): joint candidate intervals, sparse
@@ -41,13 +61,24 @@ text; filenames, commands, schemas, and immutable identities are language-neutra
 - [Extension compatibility policy](reference/extension_policy.md): supported extension paths,
   stable contracts, security boundaries, and the current no-plugin-loader decision.
 
+## Research features and acceptance coverage
+
+| Workflow | Usage and design | Synthetic acceptance |
+|---|---|---|
+| Factor diagnostics and forecasts | [Quick reports](reference/quick_research_reports.md), [rolling models](reference/multifactor_research.md) | [A47](acceptance/A47.md), [A49](acceptance/A49.md), [A50](acceptance/A50.md) |
+| Portfolio benchmarks | [Local gaps](reference/fast_matrix_missing_price.md), [execution](design/matrix_local_missing_price.md), [audit storage](reference/matrix_audit_storage.md), [recovery](design/matrix_audit_storage.md) | [A48](acceptance/A48.md), [A53](acceptance/A53.md) |
+| Event execution | [Missing prices](reference/missing_price_policy.md), [funding](reference/event_funding.md), [margin and liquidation](design/event.md) | [A46](acceptance/A46.md), [A54](acceptance/A54.md), [A60](acceptance/A60.md) |
+| Strategy experiments | [Signal strategies](reference/strategy_research.zh-CN.md), [rank templates](reference/rank_templates.md), [risk allocation](reference/risk_allocation.zh-CN.md), [walkthrough](guides/risk_allocation_workflow.zh-CN.md) | [A51](acceptance/A51.md), [A52](acceptance/A52.md), [A57](acceptance/A57.md) |
+| Interactive reports | [Matrix and Event navigation](reference/matrix_reports.md) | [A55](acceptance/A55.md), [A56](acceptance/A56.md) |
+| Prediction markets | [BTC five-minute rules](reference/prediction_btc_5m.zh-CN.md), [Agent workflow](guides/prediction_market_workflow.zh-CN.md) | [A58](acceptance/A58.md), [A59](acceptance/A59.md) |
+
+The [strategy design](design/signal_strategy_research_v1.zh-CN.md) and [integration guide](design/signal_strategy_runtime_integration.zh-CN.md)
+explain how a deployment can supply task ownership and resource controls. These two documents are in Chinese.
+
 ## Verification and audit evidence
 
-- [Acceptance overview](acceptance/plan.md): A01–A11 foundation.
-- [Event Engine acceptance](acceptance/v2_plan.md): A12–A18.
-- [Low-memory acceptance](acceptance/v3_plan.md): A19–A25.
-- [Reusable analysis acceptance](acceptance/v4_plan.md): A27–A30.
-- [Fast Matrix acceptance](acceptance/v5_plan.md): A31–A35.
+- [A55](acceptance/A55.md): shared Matrix/Event presentation, bounded complete records and saved rebuild.
+
 - [Verified Showcase](acceptance/A39.md): ResearchIntent, read-only doctor, immutable evidence, and
   deterministic presentation.
 - [Public-release contract](acceptance/A40.md): BFBT identity and independent English/Chinese HTML.
@@ -59,6 +90,8 @@ text; filenames, commands, schemas, and immutable identities are language-neutra
   plan-bound authorization, resumable stages, human promotion, and cited evidence.
 - [Open-source release acceptance](acceptance/A44.md): lock integrity, tag/version equality,
   package content, checksums, dependency updates, and release automation.
+- [Multifactor acceptance](acceptance/A47.md): rolling models, OOS comparisons, recovery and reviewed
+  portfolio hand-off; includes explicit local runtime qualifications.
 
 ## Research and real strategy records
 
@@ -79,5 +112,4 @@ text; filenames, commands, schemas, and immutable identities are language-neutra
   next bounded development phase.
 - [Architecture decisions](maintainer/ARCHITECTURE_DECISIONS.md): durable cross-session decisions.
 - [AI Agent readiness](maintainer/AI_AGENT_READINESS.md): implemented thin slice and remaining gaps.
-- [Showcase plan](maintainer/SHOWCASE_PLAN.md): implemented bounded showcase and retained boundaries.
 - [Operations](maintainer/OPERATIONS.md): data, artifacts, reports, jobs, and formal-run handling.

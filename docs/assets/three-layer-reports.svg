@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="940" viewBox="0 0 1200 940" role="img" aria-labelledby="title desc">
-  <title id="title">BFBT three-layer report experience</title>
+  <title id="title">BFBT published report examples</title>
   <desc id="desc">Illustrative previews of the Quick Research, Fast Matrix, and Event Engine reports using the BFBT report color system. No strategy results are shown.</desc>
   <rect width="1200" height="940" fill="#ffffff"/>
 
   <g font-family="system-ui,-apple-system,'Segoe UI',sans-serif">
     <text x="50" y="48" fill="#1b2722" font-size="28" font-weight="750">Explore BFBT through its reports</text>
-    <text x="50" y="75" fill="#68776f" font-size="14">Each layer answers a different question. This interface preview contains no strategy results.</text>
+    <text x="50" y="75" fill="#68776f" font-size="14">Three published report types within a wider workflow. This preview contains no strategy results.</text>
 
     <!-- Quick Research -->
     <g>

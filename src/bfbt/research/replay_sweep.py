@@ -44,7 +44,7 @@ class ReplaySweepResult:
 def _selection_identity(config: BacktestConfig) -> dict[str, object]:
     portfolio = config.portfolio
     if not isinstance(portfolio, PortfolioV2Config):
-        raise ReplaySweepError("replay sweep requires config_version=v2")
+        raise ReplaySweepError("replay sweep requires an Event configuration")
     return {
         "run_start": config.run.start,
         "run_end": config.run.end,
@@ -281,6 +281,8 @@ def run_chunked_replay_sweep(
                 funding_dataset_version=funding_dataset_version,
                 checkpoint=checkpoints[candidate.name],
                 finalize=False,
+                slice_start=chunk.start,
+                slice_end=chunk.end,
             )
             checkpoints[candidate.name] = result.checkpoint
             hashes[candidate.name].append(result.result.result_hash)

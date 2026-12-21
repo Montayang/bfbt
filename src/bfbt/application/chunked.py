@@ -649,14 +649,14 @@ def execute_chunked_pipeline(
         execution_end = future_end(config)
         if config.backtest.config_version == "v2":
             if not isinstance(artifacts, V2RunArtifactStore):
-                raise BacktestError("V2 chunked execution requires V2 artifacts")
+                raise BacktestError("Event chunked execution requires Event artifacts")
             if (
                 config.backtest.portfolio.selection.mode != "factor_crossover"
                 and spool.row_count("rankings") == 0
             ):
-                raise BacktestError("V2 chunked execution requires rankings")
+                raise BacktestError("Event chunked execution requires rankings")
             if spool.row_count("selections") == 0:
-                raise BacktestError("V2 chunked execution requires selected ranks")
+                raise BacktestError("Event chunked execution requires selected ranks")
             rankings_all = spool.scan("rankings")
             selections_all = spool.scan("selections")
             if config.backtest.portfolio.sizing.mode == "target_weight":
@@ -693,6 +693,7 @@ def execute_chunked_pipeline(
                     dataset_version=funding_member.dataset_version,
                     start=run.start,
                     end=execution_end,
+                    inclusive_end=True,
                 )
                 if funding_member is not None
                 else None
@@ -748,6 +749,8 @@ def execute_chunked_pipeline(
                     risk_events=v2_result.risk_events,
                     linked_trades=v2_result.linked_trades,
                     arbitration_trace=v2_result.arbitration_trace,
+                    missing_price_events=(v2_result.missing_price_events if config.backtest.missing_price else None),
+                    funding_events=v2_result.funding_events if config.backtest.execution.funding.enabled else None,
                     audit_result_hash=v2_result.audit_result_hash,
                 ),
                 snapshot=snapshot,

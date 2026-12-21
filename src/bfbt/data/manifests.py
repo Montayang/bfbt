@@ -24,6 +24,7 @@ ArtifactSchemaName: TypeAlias = Literal[
     "rankings",
     "position_instructions",
     "risk_events",
+    "missing_price_events",
 ]
 
 
@@ -428,7 +429,7 @@ class RunManifestV2(RunManifest):
                 "artifact_schema_versions must be unique by artifact_name"
             )
         required = {"rankings", "position_instructions", "risk_events"}
-        if set(names) != required:
+        if not required.issubset(names) or set(names) - required - {"missing_price_events"}:
             raise ValueError(
                 "artifact_schema_versions must contain rankings, "
                 "position_instructions, and risk_events"

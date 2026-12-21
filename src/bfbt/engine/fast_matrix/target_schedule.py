@@ -34,6 +34,7 @@ class TargetSchedule:
     rebalance_times: tuple[datetime, ...]
     schedule_id: str
     parent_manifest_sha256: str
+    symbol_axis: tuple[str, ...] = ()
 
 
 def build_target_schedule(
@@ -53,6 +54,9 @@ def build_target_schedule(
     actual = actual.select(list(TARGET_SCHEDULE_SCHEMA)).cast(TARGET_SCHEDULE_SCHEMA).sort(
         ["fill_time", "symbol"]
     )
+    if actual.select(pl.any_horizontal(pl.col(c).is_null() for c in
+            ("signal_time", "fill_time", "symbol", "target_weight")).any()).item():
+        raise TargetScheduleError("target schedule has null timing/symbol/weight")
     duplicate = actual.group_by(["fill_time", "symbol"]).len().filter(pl.col("len") > 1)
     if duplicate.height:
         raise TargetScheduleError("target schedule contains duplicate fill_time/symbol")
@@ -94,4 +98,5 @@ def build_target_schedule(
         rebalance_times=ordered,
         schedule_id=f"target-{content_sha256(payload)[:24]}",
         parent_manifest_sha256=parent_manifest_sha256,
+        symbol_axis=tuple(sorted(actual["symbol"].cast(pl.String).unique().to_list())),
     )

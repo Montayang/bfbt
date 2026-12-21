@@ -102,9 +102,50 @@ class SlippageConfig(StrictModel):
         return self
 
 
+class EventFundingObligations(StrictModel):
+    """Frozen independent evidence, never inferred from observed funding gaps."""
+    path: Path
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    version: str = Field(min_length=1)
+    evidence: str = Field(min_length=1)
+    coverage_start: datetime
+    coverage_end: datetime
+    symbols: tuple[str, ...] = Field(min_length=1)
+
+    @field_validator("coverage_start", "coverage_end")
+    @classmethod
+    def utc_scope(cls, value):
+        return as_utc(value)
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if (self.coverage_start.tzinfo is None or self.coverage_end.tzinfo is None
+                or self.coverage_start >= self.coverage_end):
+            raise ValueError("funding obligation scope must be aware and nonempty")
+        if len(set(self.symbols)) != len(self.symbols):
+            raise ValueError("funding obligation symbols must be unique")
+        return self
+
+
+class EventFundingPolicy(StrictModel):
+    policy_version: Literal["event-symbol-funding/v1"] = "event-symbol-funding/v1"
+    event_schedule: Literal["source_events", "explicit_obligations"] = "source_events"
+    rate_missing: Literal["error", "retain_unconfirmed"] = "error"
+    price_missing: Literal["causal_last", "error"] = "causal_last"
+    max_evidence_symbols: int = Field(default=100000, ge=1, le=1000000)
+    obligations: EventFundingObligations | None = None
+
+    @model_validator(mode="after")
+    def validate_obligations(self):
+        if (self.event_schedule == "explicit_obligations") != (self.obligations is not None):
+            raise ValueError("explicit funding obligations require frozen independent evidence")
+        return self
+
+
 class FundingConfig(StrictModel):
     enabled: bool = True
     missing_policy: Literal["error", "exclude_symbol", "assume_zero"] = "error"
+    event_policy: EventFundingPolicy | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ExecutionConfig(StrictModel):
@@ -444,14 +485,25 @@ class PortfolioV2Config(StrictModel):
         return self
 
 
+class IsolatedMarginConfig(StrictModel):
+    """Frozen simulation assumptions for one-way, linear USDT positions."""
+
+    version: Literal["isolated/v1"] = "isolated/v1"
+    maintenance_margin_rate: float = Field(gt=0, lt=1)
+    liquidation_fee_rate: float = Field(ge=0, lt=1)
+
+
 class CapitalConfig(StrictModel):
     currency: Literal["USDT"] = "USDT"
     initial_equity: float = Field(gt=0)
-    margin_model: Literal["simple_cross"] = "simple_cross"
+    margin_model: Literal["simple_cross", "isolated"] = "simple_cross"
+    isolated: IsolatedMarginConfig | None = Field(default=None, exclude_if=lambda v: v is None)
     reserved_cost_buffer: float = Field(default=0.0, ge=0)
 
     @model_validator(mode="after")
     def validate_buffer(self) -> "CapitalConfig":
+        if (self.margin_model == "isolated") != (self.isolated is not None):
+            raise ValueError("isolated margin requires capital.isolated rates exclusively")
         if self.reserved_cost_buffer >= self.initial_equity:
             raise ValueError("reserved_cost_buffer must be less than initial_equity")
         return self
@@ -514,7 +566,7 @@ class PortfolioExitsConfig(StrictModel):
 
 class RiskV2Config(StrictModel):
     leverage: float = Field(gt=0)
-    enforce_liquidation: Literal[False] = False
+    enforce_liquidation: bool = Field(default=False, strict=True)
     evaluation_interval: str
     trigger_price: Literal["trade", "mark"]
     fill_model: Literal["next_bar_open", "same_bar_trigger"] = (
@@ -558,7 +610,7 @@ class BacktestPerformanceV2Config(BacktestPerformanceConfig):
 
 
 class ExecutionEngineConfig(StrictModel):
-    """Select an execution algorithm independently from the V1/V2 contract."""
+    """Select an execution algorithm independently from the V1/Event contract."""
 
     backend: Literal["auto", "fast_matrix", "event"] = "auto"
     purpose: Literal["research", "formal"] = "research"
@@ -595,12 +647,16 @@ def _validate_section(model: Any, value: Any, field: str) -> Any:
 
 
 def _dispatch_nested_config(value: Any) -> Any:
-    """Normalize missing-version V1 documents and strictly route V2 sections."""
+    """Normalize missing-version V1 documents and strictly route Event sections."""
 
     if not isinstance(value, Mapping):
         return value
     payload = dict(value)
     version = payload.get("config_version", "v1")
+    # Public spelling for new configurations. Keep immutable wire identities and
+    # old serialized plans interoperable with the original contract.
+    if version == "event":
+        version = "v2"
     payload["config_version"] = version
     if version == "v1":
         payload["portfolio"] = _validate_section(
@@ -632,8 +688,49 @@ def _dispatch_nested_config(value: Any) -> Any:
     return payload
 
 
+class MissingPriceConfig(StrictModel):
+    """Explicit opt-in; omitted historical documents retain their original identity."""
+
+    policy_version: Literal["automatic-missing-price/v1"] = "automatic-missing-price/v1"
+    protection_after_seconds: int = Field(default=300, ge=0)
+    significant_stale_equity_fraction: float = Field(default=0.2, gt=0)
+    significant_unobservable_seconds: int = Field(default=86400, ge=1)
+
+
+class MatrixAuditStorageConfig(StrictModel):
+    """New-task storage policy. Omission preserves legacy config and identities."""
+    storage_version: Literal["matrix-audit-storage/v2"] = "matrix-audit-storage/v2"
+    buffer_mb: int = Field(default=4,ge=1,le=64)
+    buffer_rows: int = Field(default=4096,ge=1,le=65536)
+    state_mb: int = Field(default=16,ge=1,le=128)
+    max_active_intervals: int = Field(default=20000,ge=1,le=100000)
+    working_clock_ticks: int = Field(default=1024,ge=1,le=65536)
+    disk_budget_mb: int = Field(default=10240,ge=1,le=1048576)
+    min_free_space_mb: int = Field(default=128,ge=0)
+    metadata_mb: int = Field(default=32,ge=1,le=128)
+    max_shards_per_part: int = Field(default=4096,ge=1,le=65536)
+
+
+class MatrixMissingPriceConfig(StrictModel):
+    """Frozen, opt-in Matrix execution/valuation policy; independent of Event."""
+
+    policy_version: Literal["matrix-local-missing-price/v1"] = "matrix-local-missing-price/v1"
+    valuation_fallback: Literal["preferred_then_trade_then_last"] = "preferred_then_trade_then_last"
+    pending_reductions: Literal["strongest_oldest_first"] = "strongest_oldest_first"
+    funding_rate_missing: Literal["retain_unconfirmed", "error"] = "retain_unconfirmed"
+    funding_price: Literal["event_mark_then_causal_last"] = "event_mark_then_causal_last"
+    terminal: Literal["retain_unfilled"] = "retain_unfilled"
+    significant_stale_equity_fraction: float = Field(default=.2, gt=0)
+    significant_unobservable_seconds: int = Field(default=86400, ge=1)
+    max_output_rows: int = Field(default=250_000, ge=1, le=2_000_000,description="Legacy cumulative materialized-output cap; disk v2 uses bounded buffers and actual disk budget")
+    max_audit_rows: int = Field(default=500_000, ge=1, le=2_000_000,description="Legacy logical audit cap; not a v2 disk capacity limit")
+    max_audit_mb: int = Field(default=64, ge=1, le=512,description="Legacy estimated audit bytes, not compressed disk usage; unused as a cap by v2 storage")
+    funding_event_schedule: Literal["source_events", "explicit_obligations"] = "source_events"
+    audit_storage: MatrixAuditStorageConfig | None = Field(default=None,exclude_if=lambda value:value is None)
+
+
 class BacktestConfig(StrictModel):
-    config_version: Literal["v1", "v2"] = "v1"
+    config_version: Literal["v1", "v2", "event"] = "v1"
     run: RunConfig = Field(default_factory=RunConfig)
     schedule: BacktestScheduleConfig = Field(default_factory=BacktestScheduleConfig)
     portfolio: PortfolioConfig | PortfolioV2Config = Field(
@@ -646,6 +743,12 @@ class BacktestConfig(StrictModel):
     output: BacktestOutputConfig = Field(default_factory=BacktestOutputConfig)
     performance: BacktestPerformanceConfig | BacktestPerformanceV2Config = Field(
         default_factory=BacktestPerformanceConfig
+    )
+    missing_price: MissingPriceConfig | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    matrix_missing_price: MatrixMissingPriceConfig | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
     # ``None`` is deliberately omitted from serialization.  Old documents therefore
     # retain their byte-for-byte canonical identity and their historical dispatch.
@@ -660,9 +763,23 @@ class BacktestConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_version_sections(self) -> "BacktestConfig":
+        if self.execution.funding.event_policy is not None:
+            if (self.config_version != "v2" or not self.execution.funding.enabled
+                    or self.matrix_missing_price is not None
+                    or (self.engine is not None and self.engine.backend == "fast_matrix")):
+                raise ValueError("event funding policy requires funded Event execution")
+        if self.matrix_missing_price is not None:
+            if (self.config_version != "v2" or self.missing_price is not None
+                    or self.engine is None or self.engine.backend != "fast_matrix"
+                    or self.engine.purpose != "research"):
+                raise ValueError("matrix_missing_price requires explicit fast_matrix/research without Event policy")
+            if self.run.start is None or self.run.end is None:
+                raise ValueError("matrix_missing_price requires an explicit execution period")
         if self.config_version == "v1":
+            if self.missing_price is not None:
+                raise ValueError("missing_price is only valid for config_version event")
             if self.engine is not None:
-                raise ValueError("engine is only valid for config_version v2")
+                raise ValueError("engine is only valid for config_version event")
             if not isinstance(self.portfolio, PortfolioConfig):
                 raise ValueError("v1 requires the legacy portfolio contract")
             if not isinstance(self.risk, RiskConfig):
@@ -670,16 +787,26 @@ class BacktestConfig(StrictModel):
             if type(self.performance) is not BacktestPerformanceConfig:
                 raise ValueError("v1 requires the legacy performance contract")
             if self.capital is not None:
-                raise ValueError("capital is only valid for config_version v2")
+                raise ValueError("capital is only valid for config_version event")
         else:
             if not isinstance(self.portfolio, PortfolioV2Config):
-                raise ValueError("v2 requires portfolio selection/sizing contracts")
+                raise ValueError("Event requires portfolio selection/sizing contracts")
             if not isinstance(self.risk, RiskV2Config):
-                raise ValueError("v2 requires the V2 risk contract")
+                raise ValueError("Event requires the risk contract")
             if not isinstance(self.performance, BacktestPerformanceV2Config):
-                raise ValueError("v2 requires the V2 performance contract")
+                raise ValueError("Event requires the performance contract")
             if self.capital is None:
-                raise ValueError("v2 requires capital")
+                raise ValueError("Event requires capital")
+            policy = self.capital.isolated
+            if self.risk.enforce_liquidation != (policy is not None):
+                raise ValueError("risk.enforce_liquidation must be true exactly for isolated margin")
+            if policy is not None:
+                if self.engine is not None and self.engine.backend == "fast_matrix":
+                    raise ValueError("isolated margin requires Event")
+                if self.valuation.price != "mark_close":
+                    raise ValueError("isolated margin requires mark_close valuation")
+                if self.risk.leverage * policy.maintenance_margin_rate >= 1:
+                    raise ValueError("maintenance margin must be less than initial margin")
             if self.portfolio.selection.lag > self.performance.max_rank_lag:
                 raise ValueError(
                     "portfolio.selection.lag must be <= performance.max_rank_lag"
@@ -694,4 +821,4 @@ class BacktestConfig(StrictModel):
         return self
 
     def assert_execution_supported(self) -> None:
-        """Confirm the dispatched V1/V2 execution mode is implemented."""
+        """Confirm the dispatched V1/Event execution mode is implemented."""

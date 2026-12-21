@@ -1,0 +1,125 @@
+[
+  {
+    "spec": {
+      "version": "strategy/v1",
+      "name": "legacy identity fixture",
+      "template": "periodic_rank",
+      "side": "long",
+      "entry": {
+        "operator": "rank_level",
+        "threshold": 0.2,
+        "unit": "quantile"
+      },
+      "allocation": {
+        "mode": "equal_weight",
+        "notional": 100.0,
+        "fraction": 0.1,
+        "max_positions": 10
+      },
+      "exits": {
+        "stop_loss": null,
+        "take_profit": null,
+        "trailing_stop": null,
+        "trailing_activation": null
+      },
+      "max_hold_seconds": null,
+      "fade_threshold": null,
+      "cooldown_seconds": 0,
+      "rebalance": "1d",
+      "terminal": "mark_and_report",
+      "max_state_symbols": 10000
+    },
+    "strategy_identity": "64ec35b3530290c33ca685097228ebfc5eb42887340f6775e81f48e87e616dcc",
+    "policy_identity": "eb3974d4793d72c18162bb27672aa960ee98285352a5c367f1d74ca7df9e4320",
+    "checkpoint": {
+      "version": "strategy-state/v1",
+      "identity": "eb3974d4793d72c18162bb27672aa960ee98285352a5c367f1d74ca7df9e4320",
+      "entries": {},
+      "exits": {},
+      "previous": {},
+      "held": []
+    }
+  },
+  {
+    "spec": {
+      "version": "strategy/v1",
+      "name": "legacy identity fixture",
+      "template": "conditional_fixed",
+      "side": "long",
+      "entry": {
+        "operator": "rank_level",
+        "threshold": 0.2,
+        "unit": "quantile"
+      },
+      "allocation": {
+        "mode": "fixed_notional",
+        "notional": 100.0,
+        "fraction": 0.1,
+        "max_positions": 10
+      },
+      "exits": {
+        "stop_loss": null,
+        "take_profit": null,
+        "trailing_stop": null,
+        "trailing_activation": null
+      },
+      "max_hold_seconds": null,
+      "fade_threshold": null,
+      "cooldown_seconds": 0,
+      "rebalance": "1d",
+      "terminal": "mark_and_report",
+      "max_state_symbols": 10000
+    },
+    "strategy_identity": "b4847716502c2355d458f6fa10aae166f137604df6954aa8852b6d1ed7f4f91d",
+    "policy_identity": "05e18d4900792feacfdf23fe94a954667f4f2f417c37b66b9eb20ed36ff21bdb",
+    "checkpoint": {
+      "version": "strategy-state/v1",
+      "identity": "05e18d4900792feacfdf23fe94a954667f4f2f417c37b66b9eb20ed36ff21bdb",
+      "entries": {},
+      "exits": {},
+      "previous": {},
+      "held": []
+    }
+  },
+  {
+    "spec": {
+      "version": "strategy/v1",
+      "name": "legacy identity fixture",
+      "template": "conditional_trailing",
+      "side": "long",
+      "entry": {
+        "operator": "rank_level",
+        "threshold": 0.2,
+        "unit": "quantile"
+      },
+      "allocation": {
+        "mode": "fixed_notional",
+        "notional": 100.0,
+        "fraction": 0.1,
+        "max_positions": 10
+      },
+      "exits": {
+        "stop_loss": null,
+        "take_profit": null,
+        "trailing_stop": null,
+        "trailing_activation": null
+      },
+      "max_hold_seconds": null,
+      "fade_threshold": null,
+      "cooldown_seconds": 0,
+      "rebalance": "1d",
+      "terminal": "mark_and_report",
+      "max_state_symbols": 10000
+    },
+    "strategy_identity": "05139da840ba57e6467fadaea875904323b9dea79622f195837356ffb45352f7",
+    "policy_identity": "befbba18b67db0ce293e15541095938ac217954fc7f83241e00ebbc622ab2620",
+    "checkpoint": {
+      "version": "strategy-state/v1",
+      "identity": "befbba18b67db0ce293e15541095938ac217954fc7f83241e00ebbc622ab2620",
+      "entries": {},
+      "exits": {},
+      "previous": {},
+      "held": []
+    }
+  }
+]
