@@ -151,11 +151,16 @@ def test_missing_old_diagnostics_do_not_retrain_or_synthesize_zero_errors(tmp_pa
 
 
 def test_new_report_cli_has_no_research_requirement():
+    from rich.text import Text
     from typer.testing import CliRunner
     from bfbt.cli import app
-    result=CliRunner().invoke(app,['research','multifactor','report-rebuild','--help'])
-    assert result.exit_code==0 and '--allow-write' in result.output
-    assert '--allow-research' not in result.output
+
+    result = CliRunner().invoke(app, ["research", "multifactor", "report-rebuild", "--help"])
+    assert result.exit_code == 0
+    # Typer can style individual parts of an option name on a color terminal.
+    help_text = Text.from_ansi(result.output).plain
+    assert "--allow-write" in help_text
+    assert "--allow-research" not in help_text
 
 
 def test_report_metric_table_budget_is_checked_from_metadata(tmp_path,monkeypatch):
