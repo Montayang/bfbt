@@ -22,9 +22,10 @@ def prepare_event_promotion(
     if not source_matrix_run_id.startswith("fm-"):
         raise ValueError("promotion source must be an fm-* research run")
     event = config.model_copy(update={
+        "matrix_missing_price": None,
         "engine": ExecutionEngineConfig(
             backend="event", purpose="formal", equivalence_audit=True,
             source_matrix_run_id=source_matrix_run_id,
         )
     })
-    return MatrixPromotionRequest(source_matrix_run_id, event)
+    return MatrixPromotionRequest(source_matrix_run_id, BacktestConfig.model_validate(event.model_dump(mode="json")))

@@ -34,8 +34,8 @@
 2. 一次读取共享市场块，推进多个因子、窗口或组合候选，不把 N 份行情复制到内存。
 3. 保持 DatasetSnapshot、AnalysisSnapshot、SignalSnapshot 的不可变身份和分层失效。
 4. 对共同支持的语义，与 V2 在目标、换手、费用、funding、收益、权益和回撤上逐时点等价。
-5. Fast Matrix 先发布研究结果；用户选中的少量候选仍由 Event/V2 产生正式 run 和完整审计。
-6. 自动规划器只在能力完整匹配时选择 Fast Matrix；不能证明时进入 Event/V2。
+5. Fast Matrix 先发布研究结果；用户选中的少量候选仍由 Event 产生正式 run 和完整审计。
+6. 自动规划器只在能力完整匹配时选择 Fast Matrix；不能证明时进入 Event。
 7. 继续支持时间分块和内存硬门，不用整月全市场 dense matrix 换取速度。
 
 ## 4. 非目标
@@ -88,14 +88,14 @@ Factor → IC / Rank IC / Quantile Return / Coverage / Rank Turnover
 ResearchDiagnostics
   → Fast Matrix 批量比较
   → 用户选择少量候选
-  → Event/V2 正式确认与报告
+  → Event 正式确认与报告
 ```
 
 Fast Matrix 结果必须显示“研究结果 / Research Run”，不能使用正式 `a17-*` run ID。
 
 ### 6.3 复杂事件策略
 
-策略能力检查不通过时直接使用 Event/V2，不运行 Fast Matrix。显式请求 `fast_matrix` 时应
+策略能力检查不通过时直接使用 Event，不运行 Fast Matrix。显式请求 `fast_matrix` 时应
 失败并列出原因；`auto` 模式可以选择 Event，但必须在 manifest/终端记录选择原因。
 
 ## 7. 配置与后端规划
@@ -202,7 +202,7 @@ portfolio_version
 - long/short 符号、gross/net 和静态约束已确定；
 - `fill_time` 由 signal delay 和真实基础 bar 规则确定；
 - 身份绑定 Analysis/Signal manifest hash、选择/权重配置和实现版本；
-- Event/V2 也能够消费同一目标日程，避免两套组合构建逻辑漂移。
+- Event 也能够消费同一目标日程，避免两套组合构建逻辑漂移。
 
 TargetSchedule 可以成为 SignalSnapshot 的新表或独立子产物；A31 需比较失效边界后固定，
 不能在实现中临时塞进 MatrixResearchRun。
@@ -230,7 +230,7 @@ PortfolioState_t = F(PortfolioState_t-1, market_t, target_t, funding_t)
 
 ### 10.2 每个基础时点的顺序
 
-必须与 Event/V2 固定共同语义：
+必须与 Event 固定共同语义：
 
 1. 读取真实 open；
 2. 执行到期 TargetSchedule；
@@ -296,7 +296,7 @@ data/backtest/research_runs/
 - 默认不保存每分钟每合约 positions 和逐事件审计表；
 - equivalence audit 模式可在小样本输出必要的逐调仓明细；
 - 成功后不可覆盖，临时 sweep 可使用独立 workspace，选定摘要再发布研究结果；
-- MatrixResearchRun 不能直接改名为正式 run；提升必须启动 Event/V2。
+- MatrixResearchRun 不能直接改名为正式 run；提升必须启动 Event。
 
 报告可提供轻量研究报告，但页面必须显著标记“矩阵研究结果，未经过 Event 正式确认”。
 
@@ -332,7 +332,7 @@ src/bfbt/
       batch.py             # 多候选共享输入
       checkpoint.py        # chunk 状态与恢复
       result.py            # MatrixResult 合同
-    v2.py                  # 保持 Event/V2，不搬迁无关代码
+    v2.py                  # 保持 Event，不搬迁无关代码
     vectorized.py          # Legacy V1，冻结新增能力
   application/
     matrix.py              # 研究运行编排与提升请求
@@ -374,7 +374,7 @@ docs/acceptance/A32.md
 bfbt research factor-evaluate ...
 bfbt research matrix-run ...
 bfbt research matrix-sweep ...
-bfbt run ...                         # 默认正式 Event/V2
+bfbt run ...                         # 默认正式 Event
 ```
 
 提升流程：
@@ -426,7 +426,7 @@ Fast Matrix 不直接触发 Event，不自动替用户选择候选。
 正确性优先于速度，但没有实质加速也不能宣布阶段完成：
 
 1. A31 先冻结代表性基线、硬件、冷/热缓存状态和测量命令；
-2. 单因子单月比较 Fast Matrix 与 Event/V2 的 wall time、CPU、读取行数/字节和峰值 RSS；
+2. 单因子单月比较 Fast Matrix 与 Event 的 wall time、CPU、读取行数/字节和峰值 RSS；
 3. 多候选 batch 比较共享扫描与相同数量的独立运行；
 4. 记录计算、I/O、artifact 写入和报告各阶段耗时；
 5. 在看到基线后由用户确认最低加速门，设计阶段暂以单策略至少 5×、批量边际成本显著低于

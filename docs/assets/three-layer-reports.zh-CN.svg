@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="940" viewBox="0 0 1200 940" role="img" aria-labelledby="title desc">
-  <title id="title">BFBT 三层报告体验</title>
+  <title id="title">BFBT 在线报告实例</title>
   <desc id="desc">使用 BFBT 报告配色展示 Quick Research、Fast Matrix 和 Event 引擎三类报告界面，不包含任何策略结果。</desc>
   <rect width="1200" height="940" fill="#ffffff"/>
 
   <g font-family="system-ui,-apple-system,'Segoe UI','Noto Sans SC',sans-serif">
     <text x="50" y="48" fill="#1b2722" font-size="28" font-weight="750">通过三类报告探索 BFBT</text>
-    <text x="50" y="75" fill="#68776f" font-size="14">每层回答不同的问题；本图只展示报告界面，不包含任何策略结果。</text>
+    <text x="50" y="75" fill="#68776f" font-size="14">完整工作流中的三类在线报告；本图只展示报告界面，不包含任何策略结果。</text>
 
     <!-- Quick Research -->
     <g>

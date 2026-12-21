@@ -24,6 +24,9 @@ classifiers = [
 ]
 
 dependencies = [
+    "numpy>=2,<2.3",
+    "scikit-learn>=1.5,<1.8",
+    "cvxpy>=1.6,<1.7",
     "duckdb>=1.4,<2",
     "httpx>=0.27,<1",
     "polars>=1.30,<2",

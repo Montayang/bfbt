@@ -1,4 +1,4 @@
-"""Deterministic A17 arbitration and trace links for V2 execution intents."""
+"""Deterministic A17 arbitration and trace links for Event execution intents."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ EVENT_ARBITRATOR_VERSION = "a17-events-v1"
 UTC_MS = pl.Datetime("ms", "UTC")
 EPSILON = 1e-10
 
+LIQUIDATION = "ISOLATED_LIQUIDATION"
 INTENT_SCHEMA = {
     "instruction_id": pl.String,
     "decision_time": UTC_MS,
@@ -94,11 +95,16 @@ class EventArbitrator:
     ID ordering. Losing requests remain auditable with zero constrained delta.
     """
 
-    def __init__(self, *, run_id: str, max_pending_intents: int = 20_000) -> None:
+    def __init__(
+        self, *, run_id: str, max_pending_intents: int = 20_000,
+        missing_price_policy: bool = False, isolated: bool = False,
+    ) -> None:
         if not run_id or run_id.lower() == "latest":
             raise EventArbitrationError("run_id must be explicit")
         if max_pending_intents < 1:
             raise EventArbitrationError("max_pending_intents must be positive")
+        self.isolated = isolated
+        self.missing_price_policy = missing_price_policy
         self.run_id = run_id
         self.max_pending_intents = max_pending_intents
         identity = {
@@ -106,6 +112,8 @@ class EventArbitrator:
             "run_id": run_id,
             "max_pending_intents": max_pending_intents,
         }
+        if missing_price_policy:
+            identity["missing_price_policy"] = "automatic-missing-price/v1"
         self.arbitrator_version = f"a17-{content_sha256(identity)[:24]}"
 
     def normalize(
@@ -133,6 +141,10 @@ class EventArbitrator:
             raise EventArbitrationError("instruction_id must be globally unique")
         allowed_priorities = {int(item) for item in EventPriority}
         allowed_reasons = {item.value for item in V2ReasonCode}
+        if self.isolated:
+            allowed_reasons.add(LIQUIDATION)
+        if self.missing_price_policy:
+            allowed_reasons.update({"DATA_GAP_EXIT", "DELAYED_STRATEGY_EXIT"})
         for row in normalized.iter_rows(named=True):
             instruction_id = str(row["instruction_id"])
             if not instruction_id or instruction_id.lower() == "latest":
@@ -271,9 +283,15 @@ class EventArbitrator:
         intents = self.normalize(
             accepted_intents, enforce_pending_limit=False
         ).filter(
-            pl.col("constrained_delta_notional").fill_null(0.0).abs() > EPSILON
+            pl.col("constrained_delta_notional").fill_null(0.0).abs() > (0.0 if self.isolated else EPSILON)
         )
         keys = ["fill_time", "symbol"]
+        if self.isolated:
+            # Opening and an immediate mark-price transfer can share a timestamp.
+            # Preserve the identity of each economic leg instead of joining by clock alone.
+            keys.append("instruction_id")
+            if trade_frame["instruction_id"].n_unique() != trade_frame.height:
+                raise EventArbitrationError("duplicate isolated fill instruction")
         if intents.group_by(keys).len().filter(pl.col("len") > 1).height:
             raise EventArbitrationError(
                 "accepted intents contain ambiguous fill_time/symbol keys"
@@ -285,7 +303,7 @@ class EventArbitrator:
             )
         links = intents.select(
             *keys,
-            "instruction_id",
+            *([] if self.isolated else ["instruction_id"]),
             "source_event_id",
             "priority",
             pl.col("reason_code").alias("instruction_reason_code"),
@@ -293,7 +311,7 @@ class EventArbitrator:
         linked = trade_frame.join(links, on=keys, how="left")
         if linked.filter(
             (pl.col("status") == "FILLED")
-            & pl.col("instruction_id").is_null()
+            & pl.col("priority" if self.isolated else "instruction_id").is_null()
         ).height:
             raise EventArbitrationError(
                 "every filled trade must link to one accepted instruction"

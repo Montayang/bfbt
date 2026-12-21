@@ -244,15 +244,16 @@ def execute_formal_run(
                 dataset_version=funding_member.dataset_version,
                 start=run.start,
                 end=required_future_end,
+                inclusive_end=config.backtest.config_version == "v2",
             )
             if funding_member is not None
             else None
         )
         if config.backtest.config_version == "v2":
             if portfolio.rankings is None:
-                raise ValueError("V2 execution requires rankings")
+                raise ValueError("Event execution requires rankings")
             if portfolio.selections is None:
-                raise ValueError("V2 execution requires selected rank rows")
+                raise ValueError("Event execution requires selected rank rows")
             if config.backtest.portfolio.sizing.mode == "target_weight":
                 rank_sources = portfolio.selections.select(
                     "signal_time",
@@ -274,6 +275,8 @@ def execute_formal_run(
                 mark_bars,
                 funding,
                 config=config.backtest,
+                execution_start=run.start,
+                execution_end=required_future_end,
                 base_interval=base_interval,
                 portfolio_version=portfolio.portfolio_version,
                 bars_dataset_version=bars_member.dataset_version,
@@ -301,6 +304,8 @@ def execute_formal_run(
                     risk_events=v2_result.risk_events,
                     linked_trades=v2_result.linked_trades,
                     arbitration_trace=v2_result.arbitration_trace,
+                    missing_price_events=(v2_result.missing_price_events if config.backtest.missing_price else None),
+                    funding_events=v2_result.funding_events if config.backtest.execution.funding.enabled else None,
                     audit_result_hash=v2_result.audit_result_hash,
                 ),
                 snapshot=snapshot,

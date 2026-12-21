@@ -11,6 +11,12 @@ the [beginner tutorial](beginner_tutorial.md) first if
 `data/backtest/datasets/tutorial` does not exist. If you only need a different window or
 preprocessing chain for an existing factor, edit its configuration instead of adding code.
 
+A factor implementation produces an input; it does not determine its predictive value or final
+holdings. Use Quick Research for diagnosis and optionally [multifactor research](../reference/multifactor_research.md)
+for complementary signals, then review/freeze the portfolio rules before the dedicated Matrix
+hand-off. The multifactor adapter requires raw factor results, not this tutorial's already
+rank-preprocessed values. See the [architecture overview](../design/architecture.md) for the full route.
+
 ## 1. Reference formula
 
 The Amihud-style rolling illiquidity factor is:

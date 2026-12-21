@@ -157,7 +157,7 @@ def construct_portfolio(
         weighting_config = config
     else:
         if factor_name is None:
-            raise PortfolioError("factor_name is required for V2 portfolio construction")
+            raise PortfolioError("factor_name is required for Event portfolio construction")
         if config.selection.mode == "factor_crossover":
             assert config.selection.crossover is not None
             restored = active_state.export_state() if active_state else None

@@ -2,9 +2,33 @@
 
 本文定义模块之间的边界。未标注阶段的示例仍是接口草图；第 2 节数据源边界已在 A04 落地，第 3–4 节的标准化发布与版本固定 DataStore 已在 A05 落地。
 
+## 当前组成与交接索引
+
+完整关系见[架构概览](../design/architecture.zh-CN.md)。后文保留早期接口草图；当前多因子和
+组合人工交接的严格合同以[专题参考](multifactor_research.zh-CN.md)及实际 schema 为准。
+
+| 边界 | 输入与输出 | 责任 |
+|---|---|---|
+| 数据准备 | ResearchDataRequirement → DataPlan → 授权准备 → Snapshot/DataReadiness | 覆盖、质量与血缘；不运行策略 |
+| 因子/标签 | 精确数据与时点 Universe → FactorResult/LabelResult | 因果值和可见时间；不分配仓位 |
+| Quick Research | 因子/标签 → 诊断 | 单因子信息，不模拟账户 |
+| 多因子 | MultifactorStudySpec + 有版本宽面板 → 逐块模型/OOS 预测/指标 | 等权、OLS、Ridge，共同样本与成熟标签隔离 |
+| 组合人工交接 | baseline choice → draft → 人工接受/微调 → frozen record | 冻结模型来源、规则、成本、数据及配置 hash |
+| 组合构建 | 预测分数 + 冻结规则 → TargetSchedule | 复用选币/权重/约束，不另建账户引擎 |
+| Matrix / Event | 目标与执行合同 → 组合研究 / 正式账户结果 | 两类经济证据和能力边界保持区分 |
+| 控制/证据 | 意图、授权、阶段记录、不可变 artifact、报告 | 身份校验、可解释交接和人工决定 |
+
+多因子版本为 `multifactor-study/v1`、`multifactor-panel/v1` 和 `multifactor-research/v1`；
+组合另有 choice/draft/freeze 记录。`plan_multifactor` 只读，`run_multifactor` 需明确研究和
+写入授权。`draft_portfolio`、`freeze_portfolio`、`build_reviewed_schedule` 和
+`run_reviewed_matrix` 依次保留审阅、冻结与执行边界，真实接口见
+`application/multifactor.py` 及 `application/multifactor_portfolio.py`。
+当前通用 A43 阶段序列没有自动插入这些新操作，不能把两套交接记录冒充同一个工作流任务。
+
 ## 1. 通用数据类型
 
-核心模块交换 Arrow/Polars 长表，不交换任意嵌套字典。配置进入运行层前必须验证为不可变模型。
+行情和通用因子事实使用有 schema 的 Arrow/Polars 长表；多因子输入另有严格的版本化宽面板，
+模型与审阅元数据使用明确版本的 JSON 合同。配置进入运行层前必须验证为不可变模型。
 
 ```python
 class TimeRange:

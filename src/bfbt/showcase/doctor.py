@@ -16,6 +16,11 @@ from bfbt.showcase.service import ShowcaseError, inspect_showcase
 
 
 REQUIRED_DISTRIBUTIONS = (
+    "numpy",
+    "scipy",
+    "scikit-learn",
+    "cvxpy",
+    "clarabel",
     "duckdb",
     "httpx",
     "polars",

@@ -45,9 +45,22 @@ def run_fast_matrix_chunked(
     *, config: BacktestConfig, market_identity: str,
     mark_bars: pl.LazyFrame | None = None,
     funding: pl.LazyFrame | None = None,
+    window_start=None, window_end=None, workspace_root=None, stop_after_chunks=None,
+    funding_schedule=None, storage_reserved_bytes=0, storage_disk_budget_mb=None,
 ) -> MatrixResult:
     """Scan only one configured time block at once and carry compact state."""
 
+    if config.matrix_missing_price is not None and config.matrix_missing_price.audit_storage is not None:
+        from bfbt.engine.fast_matrix.bounded_gap import run_bounded_gap
+        return run_bounded_gap(schedule,trade_bars,config=config,market_identity=market_identity,mark_bars=mark_bars,
+            funding=funding,window_start=window_start,window_end=window_end,workspace_root=workspace_root,
+            stop_after_chunks=stop_after_chunks,funding_schedule=funding_schedule,storage_reserved_bytes=storage_reserved_bytes,storage_disk_budget_mb=storage_disk_budget_mb)
+    if config.matrix_missing_price is not None:
+        from bfbt.engine.fast_matrix.gap_chunked import run_gap_chunked
+        return run_gap_chunked(schedule, trade_bars, config=config, market_identity=market_identity,
+            mark_bars=mark_bars, funding=funding, window_start=window_start, window_end=window_end,
+            workspace_root=workspace_root, stop_after_chunks=stop_after_chunks,
+            funding_schedule=funding_schedule)
     performance = config.performance
     if performance.mode != "chunked":
         raise ValueError("chunked Fast Matrix requires performance.mode=chunked")

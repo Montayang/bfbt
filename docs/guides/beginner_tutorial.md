@@ -12,6 +12,12 @@ You do not need an API key. BFBT does not connect to a trading account or place 
 the baseline once before changing the strategy, factor, or data layout. Experienced users can go
 directly to the [user manual](user_manual.md).
 
+This fixed small example teaches data → configuration → execution → evidence. It is not the full
+factor-discovery workflow. Later, use the [architecture overview](../design/architecture.md) to
+choose Quick Research, optional [multifactor modeling](../reference/multifactor_research.md), reviewed
+portfolio rules and Fast Matrix before a new strategy's formal confirmation. You do not need to
+add those research steps just to reproduce this tutorial.
+
 ## What you will produce
 
 The completed run directory contains:

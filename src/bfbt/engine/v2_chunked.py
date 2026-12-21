@@ -1,8 +1,10 @@
-"""Recoverable time-chunk orchestration for the V2 economic event loop."""
+"""Recoverable time-chunk orchestration for the Event economic event loop."""
 
 from __future__ import annotations
 
 import multiprocessing
+import multiprocessing.reduction
+import os
 import traceback
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -28,6 +30,7 @@ from bfbt.engine.events import (
 from bfbt.engine.v2 import (
     LINKED_TRADE_SCHEMA,
     POSITION_V2_SCHEMA,
+    STRATEGY_EVENT_SCHEMA,
     V2BacktestResult,
     V2ExecutionCheckpoint,
     run_v2_backtest_chunk,
@@ -53,6 +56,8 @@ from bfbt.performance.recovery import (
     V2ChunkWorkspace,
     V2WorkspaceError,
 )
+from bfbt.engine.missing_price import MISSING_PRICE_SCHEMA, MissingPriceState
+from bfbt.engine.event_funding import FUNDING_EVENT_SCHEMA, funding_summary, effective_policy
 from bfbt.risk.state_machine import RISK_EVENT_SCHEMA
 
 V2_CHUNKED_ENGINE_VERSION = "a30-chunked-v2-carry-forward-valuation"
@@ -67,6 +72,9 @@ _OUTPUT_SCHEMAS: dict[str, Mapping[str, pl.DataType]] = {
     "instructions": INSTRUCTION_ARTIFACT_SCHEMA,
     "risk_events": RISK_EVENT_SCHEMA,
     "arbitration_trace": ARBITRATION_TRACE_SCHEMA,
+    "missing_price_events": MISSING_PRICE_SCHEMA,
+    "strategy_events": STRATEGY_EVENT_SCHEMA,
+    "funding_events": FUNDING_EVENT_SCHEMA,
 }
 
 
@@ -171,6 +179,12 @@ def _write_chunk_outputs(
         "instructions", result.position_instructions
     )
     transaction.write_output_frame("risk_events", result.risk_events)
+    if result.checkpoint.funding_state is not None:
+        transaction.write_output_frame("funding_events", result.funding_events)
+    if result.checkpoint.strategy_state is not None:
+        transaction.write_output_frame("strategy_events", result.strategy_events)
+    if result.checkpoint.missing_price_state is not None:
+        transaction.write_output_frame("missing_price_events", result.missing_price_events)
     transaction.write_output_frame(
         "arbitration_trace", result.arbitration_trace
     )
@@ -185,6 +199,24 @@ def _resume_checkpoint(
     last = committed[-1]
     directory = workspace.chunks_root / f"chunk-{last.ordinal:06d}"
     return read_v2_execution_checkpoint(directory)
+
+
+@dataclass(frozen=True)
+class _AdmissionDescriptor:
+    """Borrow a lease through spawn's descriptor transfer, without an IPC broker."""
+    fd: int
+
+    def __reduce__(self):
+        # Called while Process.start is serializing, so DupFd uses the spawn
+        # pass-fd list rather than starting a resource_sharer socket service.
+        return (_restore_admission_descriptor, (multiprocessing.reduction.DupFd(self.fd),))
+
+    def detach(self):
+        return self.fd
+
+
+def _restore_admission_descriptor(duplicate):
+    return _AdmissionDescriptor(duplicate.detach())
 
 
 @dataclass(frozen=True)
@@ -206,6 +238,8 @@ class _ChunkWorkerRequest:
     plan: tuple[TimeChunk, ...]
     chunk: TimeChunk
     input_rows: dict[str, int]
+    strategy_policy: object = None
+    admission_handles: tuple = ()
 
 
 def _execute_chunk_worker(request: _ChunkWorkerRequest) -> None:
@@ -246,6 +280,9 @@ def _execute_chunk_worker(request: _ChunkWorkerRequest) -> None:
         funding_dataset_version=request.funding_dataset_version,
         checkpoint=state,
         finalize=False,
+        slice_start=request.chunk.start,
+        slice_end=request.chunk.end,
+        strategy_policy=request.strategy_policy,
     )
     transaction = workspace.begin(request.chunk)
     write_v2_execution_checkpoint(transaction, result.checkpoint)
@@ -282,11 +319,14 @@ def _execute_chunk_worker(request: _ChunkWorkerRequest) -> None:
 
 
 def _worker_entry(request: _ChunkWorkerRequest, errors) -> None:
+    retained = [handle.detach() for handle in request.admission_handles]
     try:
         _execute_chunk_worker(request)
     except BaseException:
         errors.put(traceback.format_exc())
         raise
+    finally:
+        for fd in retained: os.close(fd)
 
 
 def _run_supervised_worker(
@@ -311,7 +351,7 @@ def _run_supervised_worker(
         except Empty:
             detail = f"worker exited with code {result.exitcode}"
         raise BacktestError(
-            f"V2 chunk worker {request.chunk.ordinal} failed:\n{detail}"
+            f"Event chunk worker {request.chunk.ordinal} failed:\n{detail}"
         )
     errors.close()
     errors.join_thread()
@@ -367,17 +407,20 @@ def run_v2_backtest_chunked(
     execution_start: datetime,
     execution_end: datetime,
     output_root: Path,
+    strategy_policy=None,
+    cancelled=None,
+    admission_fds=(),
 ) -> V2BacktestResult:
-    """Run or resume V2 slices while keeping full history in committed parts."""
+    """Run or resume Event slices while keeping full history in committed parts."""
 
     if config.config_version != "v2":
-        raise BacktestError("V2 chunked execution requires config_version=v2")
+        raise BacktestError("Event chunked execution requires an Event configuration")
     performance = config.performance
     assert isinstance(performance, BacktestPerformanceV2Config)
     if performance.mode != "chunked":
-        raise BacktestError("V2 chunked execution requires performance.mode=chunked")
+        raise BacktestError("Event chunked execution requires performance.mode=chunked")
     if performance.max_process_rss_mib is None:
-        raise BacktestError("V2 chunked execution requires max_process_rss_mib")
+        raise BacktestError("Event chunked execution requires max_process_rss_mib")
     start = _checked_time(execution_start, field="execution_start")
     end = _checked_time(execution_end, field="execution_end")
     if end <= start:
@@ -401,6 +444,7 @@ def run_v2_backtest_chunked(
         mark_dataset_version=mark_dataset_version,
         funding_dataset_version=funding_dataset_version,
         base_interval=base_interval,
+        strategy_policy_id=strategy_policy.identity if strategy_policy else None,
     )
     dataset_identity = {
         "portfolio_version": portfolio_version,
@@ -409,6 +453,8 @@ def run_v2_backtest_chunked(
         "funding_dataset_version": funding_dataset_version,
         "base_interval": base_interval,
     }
+    if strategy_policy is not None:
+        dataset_identity["strategy_policy_id"] = strategy_policy.identity
     identity = V2ChunkRunIdentity.from_plan(
         run_id=run_id,
         engine_version=V2_CHUNKED_ENGINE_VERSION,
@@ -424,12 +470,12 @@ def run_v2_backtest_chunked(
         committed or any(workspace.staging_root.iterdir())
     ):
         raise V2WorkspaceError(
-            "V2 workspace already has committed or staged chunks"
+            "Event workspace already has committed or staged chunks"
         )
     resume_count = len(committed)
     state = _resume_checkpoint(workspace, committed)
     if state is not None and state.run_id != run_id:
-        raise V2WorkspaceError("restored V2 engine run_id does not match")
+        raise V2WorkspaceError("restored Event engine run_id does not match")
 
     row_monitor = PerformanceMonitor(
         mode="chunked_v2_parent",
@@ -442,6 +488,7 @@ def run_v2_backtest_chunked(
         seconds=config.schedule.signal_delay_bars * base_seconds
     )
     for chunk in plan[resume_count:]:
+        if cancelled is not None and cancelled(): raise InterruptedError("Event run cancelled between committed chunks")
         signal_start = chunk.start - delay
         signal_end = chunk.end - delay
         strategy_part = _filter_time(
@@ -542,6 +589,8 @@ def run_v2_backtest_chunked(
             plan=plan,
             chunk=chunk,
             input_rows=input_rows,
+            strategy_policy=strategy_policy,
+            admission_handles=tuple(_AdmissionDescriptor(fd) for fd in admission_fds),
         )
         worker_peaks.append(
             _run_supervised_worker(
@@ -558,13 +607,16 @@ def run_v2_backtest_chunked(
 
     committed = workspace.committed(plan)
     if len(committed) != len(plan):
-        raise V2WorkspaceError("V2 execution ended without all chunks committed")
+        raise V2WorkspaceError("Event execution ended without all chunks committed")
     final_state = _resume_checkpoint(workspace, committed)
     if final_state is None or final_state.risk.evaluation_count == 0:
-        raise BacktestError("no complete V2 risk-clock snapshot was evaluated")
+        raise BacktestError("no complete Event risk-clock snapshot was evaluated")
     outputs = {
         table: _scan_output(workspace, committed, table)
         for table in _OUTPUT_SCHEMAS
+        if (table != "missing_price_events" or config.missing_price is not None)
+        and (table != "strategy_events" or strategy_policy is not None)
+        and (table != "funding_events" or config.execution.funding.enabled)
     }
     risk_events, warnings = _finalize_risk_events(
         outputs["risk_events"],
@@ -572,6 +624,16 @@ def run_v2_backtest_chunked(
         outputs["instructions"],
         checkpoint=final_state,
     )
+    gap_summary = None
+    gap_events = outputs.get("missing_price_events", pl.DataFrame(schema=MISSING_PRICE_SCHEMA).lazy())
+    if config.missing_price is not None:
+        gap = MissingPriceState(config.missing_price, run_id, final_state.missing_price_state)
+        gap.finish(end, final_state.position.positions, final_state.risk.pending_intents)
+        gap_summary = gap.summary(final_state.risk.pending_intent_rows, final_state.position.position_state_rows)
+        if gap.has_impact:
+            warnings = tuple(sorted(set(warnings) | {"missing_price_policy:"+gap_summary["classification"]}))
+        gap_events = pl.concat([gap_events, gap.frame().lazy()])
+        final_state = replace(final_state, missing_price_state=gap.checkpoint(set(final_state.position.positions["symbol"])))
     final_state = replace(final_state, warnings=warnings)
     persisted_worker_peak_mib = max(
         (
@@ -590,6 +652,9 @@ def run_v2_backtest_chunked(
         committed,
         tables=frozenset(
             {"instructions", "risk_events", "arbitration_trace", "trades"}
+            | ({"missing_price_events"} if config.missing_price else set())
+            | ({"strategy_events"} if strategy_policy else set())
+            | ({"funding_events"} if config.execution.funding.enabled else set())
         ),
     )
     result_hash = content_sha256(
@@ -608,6 +673,10 @@ def run_v2_backtest_chunked(
             "terminal_risk_event_ids": (
                 final_state.risk.pending_intents["event_id"].to_list()
             ),
+            **({"terminal_gap_audit": [
+                {key: value.isoformat() if isinstance(value, datetime) else value
+                 for key, value in row.items()} for row in gap.frame().to_dicts()
+            ]} if config.missing_price is not None else {}),
         }
     )
     diagnostics = {
@@ -631,6 +700,12 @@ def run_v2_backtest_chunked(
         "input_trade_bar_rows": final_state.input_trade_bar_rows,
         "input_risk_bar_rows": final_state.input_risk_bar_rows,
     }
+    if gap_summary is not None:
+        diagnostics["missing_price"] = gap_summary
+    if final_state.isolated_state is not None:
+        diagnostics["isolated_margin"] = final_state.isolated_state
+    if final_state.funding_state is not None:
+        diagnostics["funding"] = funding_summary(final_state.funding_state, effective_policy(config))
     result = BacktestResult(
         run_id=run_id,
         result_hash=result_hash,
@@ -652,4 +727,7 @@ def run_v2_backtest_chunked(
         arbitration_trace=outputs["arbitration_trace"],
         audit_result_hash=audit_hash,
         checkpoint=final_state,
+        missing_price_events=gap_events,
+        strategy_events=outputs.get("strategy_events", pl.DataFrame(schema=STRATEGY_EVENT_SCHEMA).lazy()),
+        funding_events=outputs.get("funding_events", pl.DataFrame(schema=FUNDING_EVENT_SCHEMA).lazy()),
     )

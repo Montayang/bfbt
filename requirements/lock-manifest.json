@@ -2,13 +2,13 @@
   "generator": "uv",
   "generator_version": "0.12.20",
   "locks": {
-    "requirements/dev.lock": "36e62d30f4427ec96fbb616270cc7a6cddee4eaeb19265754cd3e872fd445fa7",
-    "requirements/runtime.lock": "a922cd65829078f110941366e34f80540a02b3cefa39ef3f71b8ef6d3df1a2e6"
+    "requirements/dev.lock": "4e54749818993434d210b6fc85f8815fc0d428192bb5014ff67d306a31a933c0",
+    "requirements/runtime.lock": "deec9d607bb8f4ef601146518f3126868a5cc99512c76c761ca05084b3d61e64"
   },
   "python_requires": ">=3.10,<3.13",
   "schema_version": "bfbt-lock-manifest/v1",
   "sources": {
-    "pyproject.toml": "a68b76369f48b221b11cc3201aabc28987899732384a63dad81c96ad48099a9a",
+    "pyproject.toml": "29b870406de5042a28d3176e40638ba8bccecca2efc0e090f90be6d7102cc046",
     "requirements/bootstrap.in": "c8a6a009bacbd715f20203dbdf528bd4725efd3666ba50795c2b4dcb74a11dd8",
     "scripts/update_locks.sh": "984245be695353ed3c9ff28a28ad5177d91bc02ace1b1e5f4dbf417fa7fe6126"
   }

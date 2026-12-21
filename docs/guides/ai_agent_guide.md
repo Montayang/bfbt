@@ -2,6 +2,12 @@
 
 [简体中文](ai_agent_guide.zh-CN.md)
 
+
+With saved signals, use the [strategy research surface](../reference/strategy_research.zh-CN.md) to review
+rules/allocation, freeze finite Event experiments, select a candidate and confirm independently.
+Matrix is an optional fixed prediction benchmark. Standard entry points publish reports automatically;
+member policy, resources and deployment belong to runtime management.
+
 > **You need a Linux server before starting.** BFBT is not a website and does not run inside a
 > normal browser chat. The simplest supported starting point is a 64-bit Ubuntu 22.04 or 24.04 LTS
 > server with internet access and a server-connected AI Agent.
@@ -15,6 +21,9 @@ stage.
 The [beginner tutorial](beginner_tutorial.md) serves a different purpose: it teaches a user or
 operator to run BFBT manually from a terminal. You do not need to complete it when an operator has
 already prepared the server and Agent integration.
+
+For [Event margin selection](user_manual.md), confirm leverage, maintenance and liquidation rates,
+and base mark coverage before freezing an isolated scenario. Preserve prior tasks.
 
 ## Part A — put BFBT on a server
 
@@ -172,7 +181,7 @@ Before any execution, ask the Agent to show one plain-language freeze sheet cont
 - when the factor becomes knowable, when the decision is made, and when the simulated fill occurs;
 - ranking, portfolio, sizing, leverage, and risk rules;
 - fees, slippage, funding, and estimated turnover drag;
-- the selected BFBT layer and why it is suitable;
+- the selected BFBT components and route, including whether joint-factor modeling is needed;
 - missing data, warnings, assumptions, and unresolved choices;
 - every action that would require your permission.
 
@@ -196,11 +205,12 @@ prepare the missing public historical data and run Quick Research. This does not
 Matrix or a formal Event backtest.
 ```
 
-Later, after reviewing the result:
+Later, after reviewing the result and the proposed portfolio rules:
 
 ```text
 I approve Fast Matrix research for the candidates that passed the reviewed Quick Research rule.
-Use the same frozen data, timing, and cost assumptions. Do not choose an Event candidate for me.
+Show me baseline portfolio rules so I can accept or adjust them, then freeze the final configuration.
+Use the reviewed data, timing, and costs. Do not choose an Event candidate for me.
 ```
 
 And only after you have selected a candidate:
@@ -213,21 +223,34 @@ configuration and required authorization before starting the formal backtest.
 Data/network access, data writes, research execution, formal Event execution, tests, and source
 control are separate capabilities. “Continue” is not a blanket approval to expand the plan.
 
-### 5. Understand the three stages
+### 5. Understand the components and choose the route
 
-The route depends on the question; not every request needs all three layers.
+Data planning/preparation, point-in-time factor inputs and shared audit facilities support the
+research and execution components below. See the [architecture overview](../design/architecture.md).
+The route depends on the question; not every operation needs every component.
 
 1. **Quick Research** asks whether the factor contains cross-sectional information. It reports
    coverage, IC/Rank IC, quantile returns, and Rank turnover without pretending to simulate a full
    account.
-2. **Fast Matrix** asks whether conventional portfolios built from selected signals remain
+2. **Optional multifactor research** compares equal-weight, OLS and Ridge using mature historical
+   labels and rolling OOS blocks. Inspect coefficients, predictions and increments separately from
+   portfolio returns. Freeze the recipe before evaluating a holdout.
+3. **Portfolio rules and human review** turn a selected signal into positions. Review a baseline,
+   accept it or adjust it, then freeze it; rebalances follow those rules automatically within a run.
+4. **Fast Matrix** asks whether conventional portfolios built from selected signals remain
    interesting after turnover, fees, slippage, funding, and valuation. These are research results,
    not formal strategy confirmation.
-3. **Event Engine** is the formal chronological simulation. It is required for exact fills,
+5. **Event Engine** is the formal chronological simulation. It is required for exact fills,
    account and margin state, path-dependent exits, event arbitration, and trade-level audit.
 
 The Agent may explain and compare Fast Matrix candidates, but it must not choose one on your behalf.
 Your selection and rationale become part of the evidence trail.
+
+Single-factor research may bypass modeling. The multifactor module's dedicated commands and review
+records are implemented, but they are not yet added to the general Agent's recorded stage sequence.
+An external Agent can assist with those explicit operations under their own reviewed scope; it must
+not imply that a single generic workflow job automatically trains and selects models. Ask it to use
+the [multifactor reference](../reference/multifactor_research.md) when that is your objective.
 
 ### 6. Leave long jobs and return later
 

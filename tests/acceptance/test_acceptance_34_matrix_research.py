@@ -158,5 +158,6 @@ def test_factor_study_reports_separate_screening_and_matrix_indexes(tmp_path: Pa
     assert "Strategy-direction Rank IC" in quick
     assert "方向调整 Rank IC" not in quick
     assert f"classic|2026-03|REV4|zero|{manifest.run_id}" in matrix
-    rebuilt = (study / "fast_matrix_reports" / f"{manifest.run_id}.html").read_text()
+    rebuilt = (rendered["landing"].parent / "fast_matrix_reports" / f"{manifest.run_id}.html").read_text()
+    assert not (study / "fast_matrix_reports").exists()
     assert "four-hour reversal" in rebuilt

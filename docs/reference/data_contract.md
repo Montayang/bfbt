@@ -1,5 +1,10 @@
 # Data contract
 
+标准化行情、因子/标签、多因子面板、目标仓位与账户结果是不同对象。
+[架构概览](../design/architecture.zh-CN.md)说明它们的交接；
+[多因子参考](multifactor_research.zh-CN.md)定义宽面板、可用时间、成熟标签、模型快照和
+样本外预测 schema。预测值与评估标签分别保存；只有组合规则生成的目标才交给执行引擎。
+
 ## K 线主键
 
 标准化 K 线使用 `(open_time, symbol, interval)` 作为唯一键，时间统一为 UTC。
@@ -113,11 +118,17 @@ A05 将 Binance K 线源中“包含式最后毫秒”的 close time 加 `1ms`�
 | `symbol` | `string` | 否 | 合约代码 |
 | `funding_rate` | `float64` | 否 | 正值表示多头支付空头 |
 | `mark_price` | `float64` | 是 | 官方返回的结算关联标记价格 |
-| `funding_interval_hours` | `float64` | 是 | 当时已知的结算间隔 |
+| `funding_interval_hours` | `float64` | 是 | 来源提供的周期元数据；不保证历史有效性 |
 | `source_object_id` | `string` | 否 | 来源引用 |
 | `dataset_version` | `string` | 否 | 内容版本 |
 
 不能假设所有 symbol 永远八小时结算一次。缺失 interval 时以真实 funding records 为准，不人工补造现金流。
+
+当前标准化实现会把一次 `fundingInfo` 响应的周期附到历史资金费记录，未记录其历史生效区间。
+因此该字段不能作为过去每个时刻的应结算证明，也不能把当前周期倒套历史。Event 默认
+逐合约消费实际事件；独立义务清单、可知时间、完整性限制和新运行身份见
+[逐合约资金费](event_funding.zh-CN.md)。基础 funding/v1 schema与旧产物不改写；原生Event
+接口另保留毫秒/微秒事件精度，不靠对齐或聚合消除错配。
 
 ## Contracts schema
 
@@ -377,7 +388,7 @@ A12 在不改变四张 V1 市场数据 schema 列表的前提下，增加独立 
 
 `src/bfbt/data/v2_contracts.py` 集中定义：
 
-- 优先级：未来强平保留位、组合风险、单合约风险、universe 强退、定时策略。
+- 优先级：逐仓强平、组合风险、单合约风险、universe 强退、定时策略。
 - 选择、约束、资金、风险、冷却、抑制和结束边界 reason code。
 - Rank 方向为 score descending，并列按 score descending、symbol ascending。
 - `events/v3` 版本和规范内容 SHA-256；v2 新增可审计的
@@ -399,4 +410,4 @@ artifact_schema_versions
 ```
 
 `artifact_schema_versions` 必须恰好包含 rankings、position instructions 和 risk
-events，且每个 fingerprint 必须匹配注册表。A12 只验证该 manifest，不发布 V2 run。
+events，且每个 fingerprint 必须匹配注册表。A12 只验证该 manifest，不发布 Event run。

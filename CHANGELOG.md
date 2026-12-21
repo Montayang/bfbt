@@ -6,6 +6,15 @@ BFBT keeps a behavior-oriented changelog. Release dates use UTC.
 
 ## Unreleased
 
+### Research workflow and compatibility (A46–A60)
+
+- Added causal rolling multifactor forecasts, paired comparisons, prediction diagnostics and reviewed portfolio mappings. Quick reports now support offline filtering, sorting and saved-result rebuilds.
+- Added saved-signal Event experiments, five strategy templates, explicit human selection and independent confirmation. Periodic rank can use risk and cost constraints. The runtime now includes NumPy, scikit-learn and CVXPY.
+- Added bounded local missing-price handling, partitioned Matrix audit storage and shared interactive Matrix/Event navigation. Verified reports can be rebuilt in separate directories.
+- Fixed false funding gaps across contracts on different schedules. Added optional isolated margin, liquidation and separate fill and ledger cost displays. Simplified cross remains the default.
+- Added separate offline BTC five-minute prediction studies for frequency and one-sided ask-band rules.
+- Review the [upgrade guide](docs/reference/research_update.md) before reusing results. Keep legacy Matrix audit and pre-change funded Event checkpoints in their original environments.
+
 ### Added
 
 - Controlled Showcase contracts, ResearchIntent semantic freeze, and action-class boundaries.

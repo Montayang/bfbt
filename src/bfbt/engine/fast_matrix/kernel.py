@@ -73,12 +73,21 @@ def _validate_bars(frame: pl.DataFrame, label: str) -> pl.DataFrame:
 
 def _identity(config: BacktestConfig, schedule: TargetSchedule, market_identity: str) -> tuple[str, str]:
     digest = content_sha256({
-        "engine": MATRIX_ENGINE_VERSION,
+        "engine": "a48-matrix-local-gaps-v1" if config.matrix_missing_price else MATRIX_ENGINE_VERSION,
         "config": config.model_dump(mode="json"),
         "target_schedule_id": schedule.schedule_id,
         "market_identity": market_identity,
+        **({"audit_symbol_axis":list(schedule.symbol_axis or tuple(sorted(schedule.frame["symbol"].cast(pl.String).unique().to_list())))} if config.matrix_missing_price and config.matrix_missing_price.audit_storage else {}),
+        **({"execution_environment": _gap_environment()} if config.matrix_missing_price else {}),
     })
     return f"fm-{digest[:24]}", digest
+
+
+def _gap_environment() -> dict[str, object]:
+    from pathlib import Path
+    import json
+    from bfbt.artifacts.environment import capture_environment
+    return json.loads(capture_environment(Path(__file__).resolve().parents[4]).to_json())
 
 
 def _scalar(frame: pl.DataFrame, expression: pl.Expr) -> float:
@@ -106,10 +115,30 @@ def run_fast_matrix(
     finalize: bool = True,
     max_market_rows: int | None = None,
     validate_schedule_coverage: bool = True,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+    funding_schedule: pl.DataFrame | pl.LazyFrame | None = None,
+    workspace_root=None,
+    storage_reserved_bytes=0, storage_disk_budget_mb=None,
 ) -> MatrixResult:
     """Run a bounded block: one Python loop over time, Polars across symbols."""
 
     started = perf_counter()
+    if config.matrix_missing_price is not None and config.matrix_missing_price.audit_storage is not None:
+        if not finalize:raise MatrixExecutionError('disk audit partial execution uses stop_after_chunks and a verified workspace')
+        if checkpoint is not None:raise MatrixExecutionError('disk audit continuation requires its verified workspace; standalone checkpoint is not sufficient')
+        from bfbt.engine.fast_matrix.bounded_gap import run_bounded_gap
+        return run_bounded_gap(schedule,trade_bars,config=config,market_identity=market_identity,mark_bars=mark_bars,
+            funding=funding,window_start=window_start,window_end=window_end,workspace_root=workspace_root,
+            funding_schedule=funding_schedule,storage_reserved_bytes=storage_reserved_bytes,storage_disk_budget_mb=storage_disk_budget_mb,max_market_rows=max_market_rows)
+    if config.matrix_missing_price is not None:
+        from bfbt.engine.fast_matrix.missing_price import run_matrix_with_gaps
+        return run_matrix_with_gaps(schedule, trade_bars, config=config,
+            market_identity=market_identity, mark_bars=mark_bars, funding=funding,
+            checkpoint=checkpoint, finalize=finalize, max_market_rows=max_market_rows,
+            window_start=window_start, window_end=window_end, funding_schedule=funding_schedule)
+    if hasattr(checkpoint, "gap_state"):
+        raise MatrixExecutionError("versioned Matrix checkpoint requires its original policy")
     decision = plan_backend(config)
     if decision.selected_backend != "fast_matrix":
         raise MatrixExecutionError(

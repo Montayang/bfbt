@@ -1,181 +1,117 @@
-# Architecture
+# BFBT architecture
 
-## 数据流
+[简体中文](architecture.zh-CN.md)
 
-```text
-Binance public archive / REST incremental data
-                    ↓
-              raw immutable files
-                    ↓
-       normalize + validate + deduplicate
-                    ↓
-        partitioned long-form Parquet data
-                    ↓
- point-in-time universe + factor calculation
-                    ↓
- portfolio construction + execution assumptions
-                    ↓
-          metrics + reproducible reports
-```
+BFBT connects data preparation, factor research, optional predictive modeling, portfolio rules,
+human decisions and backtest execution through immutable evidence. Quick Research, Fast Matrix
+and the Event Engine retain different responsibilities within this larger system.
 
-## 模块职责
+![BFBT components and research flow](../assets/research-workflow.svg)
 
-- `data`: 数据源适配、下载编排、标准化、校验和数据目录。
-- `universe`: 按历史时点构造可交易永续合约池。
-- `factors`: 因子协议、因子库和截面变换。
-- `research`: IC、Rank IC、分层收益、换手和诊断。
-- `portfolio`: 标的选择、权重生成和组合约束。
-- `engine`: 向量化回测、成交假设、费用、滑点和资金费率。
-- `metrics`: 组合绩效和风险指标。
-- `reports`: 将一次运行的配置、数据版本和结果汇总为报告。
+## Components and boundaries
 
-## 强制边界
+| Component | Responsibility | Output / hand-off |
+|---|---|---|
+| Data preparation | Inspect local coverage, prepare authorized public history, normalize and validate it, preserve source lineage | Exact DatasetSnapshot and readiness evidence |
+| Universe and factors | Reconstruct historical eligibility, compute causal factor values and explicitly timed labels | Versioned factor/label results |
+| Quick Research | Diagnose individual factor coverage, IC/Rank IC, quantile returns and turnover | Factor evidence and retained candidates, without account simulation |
+| Optional multifactor research | Pool past mature samples, fit rolling equal-weight/OLS/Ridge routes and evaluate OOS predictions | Per-block model snapshots, predictions, paired increments and reports |
+| Portfolio rules and review | Turn a selected score into targets with existing selection/weighting/constraint modules; record acceptance or adjustment and freeze the configuration | Reviewed rules, exact source-model mapping and TargetSchedule |
+| Fast Matrix | Fixed simple prediction mappings with explicit costs, funding and valuation | Prediction benchmark evidence; legacy portfolio interfaces remain compatible |
+| Rules and basic allocation | Versioned strategy recipes, conditional/periodic actions and bounded native sizing | Human-reviewed frozen experiments |
+| Event Engine | Execute strategy experiments and final confirmation with native accounts and risk | Actual Event research/final runs and complete trade/position/risk evidence |
+| Agent / CLI and application services | Translate reviewed intent into explicit operations, plans, authorization and recorded hand-offs | Action-specific execution and evidence records |
+| Governance, artifacts and reports | Preserve causal clocks, costs, identities, research qualifications and immutable results | Verifiable manifests, checkpoints, metrics and bilingual views |
 
-1. 数据下载与回测执行分离，回测循环不得临时请求 Binance API。
-2. 因子只接收无副作用的历史数据，不接收实盘 Client。
-3. `t` 时刻收盘后形成的信号最早在 `t+1` 成交。
-4. 合约池、标准化样本和流动性过滤均必须按历史时点计算。
-5. 每次运行保存完整配置和数据版本，以保证结果可复现。
+The portfolio module is a rule implementation, not another account engine. Factor coefficients
+combine information; portfolio weights allocate exposure to symbols. The existing stateless
+portfolio rule contract can produce targets for Fast Matrix without invoking V1 accounting.
 
-## 设计文档关系
+## Routes are question-dependent
 
-本文是架构摘要。完整输入输出、执行语义和验收场景见 [`system_design.md`](system_design.md)；接口、数据管理、依赖和实施细节见同目录其他专题文档。
-
-## 控制面与数据面
-
-- 控制面：配置模型、Catalog、dataset/run manifest、CLI 和日志。
-- 数据面：Raw 文件、Parquet 数据集、Polars LazyFrame、因子值、权重、成交和收益流水。
-
-Catalog 只负责发现和版本索引，Parquet 才是标准化行情的事实来源。DuckDB 用于 catalog 和 SQL 审计，Polars 用于主计算，PyArrow 用于 schema 与 Parquet 写入。
-
-## 依赖方向
+A typical combined-factor development route is:
 
 ```text
-cli/reports
-    ↓
-application services / engine
-    ↓
-factors ─ portfolio ─ research
-    ↓          ↓
-universe ─ data store
-              ↓
-catalog / parquet
-              ↓
-sources / raw files
+Research intent and data requirements
+  -> local coverage plan -> authorized data preparation -> exact snapshot
+  -> point-in-time universe / factor inputs -> Quick Research
+  -> optional multifactor walk-forward prediction and evaluation
+  -> optional fixed Matrix prediction benchmark
+  -> strategy rules / allocation -> human review -> frozen experiment
+  -> Event strategy and parameter trials -> human candidate selection
+  -> independent Event confirmation
 ```
 
-下层不能导入上层；`data.sources` 可以使用 HTTP，但 factor、portfolio、engine 和 reports 不能访问网络。`bfbt` 的任何模块都不能导入 `bianbot.Clients`。
+Factor diagnosis can stop at Quick Research. Multifactor evaluation can stop at prediction evidence.
+A single-factor signal can go directly to portfolio rules. Reproducing an already specified strategy
+can use its existing Event entry point without repeating factor discovery. These routes preserve
+the distinction between predictive evidence, portfolio economics and formal simulation.
 
-## 两条运行路径
+For the multifactor route, review happens between research rounds; rebalances execute the frozen
+rules automatically. Changed rules create a new review/freeze and candidate. Accepting a baseline
+unchanged is valid. The later human choice of an Event candidate is a separate decision.
 
-数据路径：
 
-```text
-discover → download → normalize → validate → compact → publish dataset version
-```
+A51 adds the [signal strategy workflow](../reference/strategy_research.zh-CN.md). Matrix is an optional
+fixed prediction baseline; concrete trading experiments use Event. Legacy portfolio review/freeze,
+A43 Matrix promotion and direct Event remain supported. Management owns runtime admission and member policy.
 
-研究路径：
+## Control, governance and evidence span the workflow
 
-```text
-resolve dataset → build universe → compute factor/labels
-→ evaluate → construct portfolio → simulate → publish run
-```
+The general supervised Agent control plane uses a strict intent, semantic/data/backend/cost
+preflight, plan-bound grants, staged evidence and human Matrix-to-Event promotion. An external Agent
+interprets natural language; BFBT performs deterministic validation and calculation.
 
-两条路径通过不可变 `DatasetSnapshot` 连接。回测不会自动补数据。
+A47 multifactor research has dedicated application/CLI operations and its own verifiable portfolio
+review/freeze records. It is not automatically inserted into A43's recorded stage sequence. An Agent
+can assist with those explicit operations, but cannot claim that a general autonomous modeling
+workflow has been implemented. See [Agent contracts](agent_workflow.md).
 
-## 额外架构约束
+Mature-label purge, shared training/evaluation cohorts and frozen holdout opening are implemented
+inside multifactor studies. This does not complete the pending unified governance migration for
+all historical Quick Research studies or provide automatic factor selection.
 
-- 价格 K 线、标记价格、资金费率和合约元数据使用不同数据集，不隐式混用。
-- 失败的数据发布和失败的 run 只能保留为临时或 failed 状态，不能冒充成功版本。
-- 报告只读取已经固化的 run artifacts，不重新计算策略结果。
+All routes preserve exact dataset, factor, config, source and dependency identities. Reports read
+verified artifacts; they do not rewrite economic results. Successful and failed terminal artifacts
+remain immutable. Research/final status and warnings are visible rather than hidden by presentation.
 
-## 目标包结构
+Reusable analysis/signal snapshots and bounded parameter studies support repeated research where
+their exact dependencies match. Reuse cannot change timing, costs or results, and a parameter sweep
+does not choose a candidate automatically. See [analysis and replay](v4_reusable_analysis_and_fast_replay.md).
 
-A01–A10 是最初的基础验收序列；后续能力及当前验证基线以
-[`CURRENT_STATE.md`](../maintainer/CURRENT_STATE.md) 为准。A10 真实一年全市场容量仍需在
-用户目标机器按需复验。
+Data preparation, multifactor studies, Fast Matrix and Event use their own bounded work and recovery
+contracts. Event continuous/resumed economic equivalence remains mandatory. These facilities do not
+constitute a generic daemon, hosted service or universal background-job/cancellation system.
 
-```text
-src/bfbt/
-├── application/
-│   ├── run.py                 # A09/A10 模式分派和 terminal failure
-│   ├── planning.py            # A10 history overlap 与 final tail
-│   └── chunked.py             # A10 分块分析、执行和发布编排
-├── config/
-│   ├── common.py              # 严格不可变模型和 UTC 公共校验
-│   ├── data.py                # 数据源、dataset、storage 配置
-│   ├── universe.py            # 时点化合约池配置
-│   ├── factor.py              # 因子、预处理和标签配置
-│   ├── backtest.py            # 组合、执行、风险和输出配置
-│   ├── bundle.py              # 跨文件约束和 run-ready 校验
-│   ├── durations.py           # duration 与基础周期换算
-│   ├── loader.py              # 安全 YAML、路径和环境覆盖
-│   └── fingerprint.py         # 规范序列化和配置指纹
-├── data/
-│   ├── schemas.py             # Arrow schemas 和 schema version
-│   ├── catalog.py             # DuckDB catalog
-│   ├── storage.py             # A05 版本固定 Polars DataStore
-│   ├── publisher.py           # A05 质量门和原子 Parquet 发布
-│   ├── resample.py            # A06 UTC 多周期重采样
-│   ├── manifests.py           # raw/dataset partition manifest
-│   ├── sources/
-│   │   ├── base.py            # 强类型请求、远端对象、结果和错误
-│   │   ├── http.py            # 无认证公共 HTTP 与有界重试
-│   │   ├── binance_archive.py # 归档发现、checksum、覆盖率和发布
-│   │   └── binance_rest.py    # K 线/资金费率分页和元数据快照
-│   ├── ingest/
-│   │   ├── raw_store.py       # REST 原始响应原子发布
-│   │   └── service.py         # 并行下载、成功后顺序登记 catalog
-│   ├── normalize/
-│   │   ├── core.py            # A05 四类标准化与版本指纹
-│   │   └── service.py         # A05 标准化发布编排
-│   └── validation/
-│       └── reports.py         # A05 确定性质量报告
-├── universe/
-│   ├── contracts.py          # A06 合约历史投影
-│   ├── filters.py            # A06 稳定原因码
-│   └── point_in_time.py      # A06 schedule、滚动指标和时点资格
-├── factors/
-│   ├── base.py
-│   ├── registry.py            # A07 显式 name/version 注册表
-│   ├── transforms.py          # A07 eligible-only 截面变换
-│   ├── momentum.py
-│   ├── volatility.py
-│   └── liquidity.py
-├── labels/
-│   └── forward_returns.py     # A07 显式 signal/entry/exit 标签
-├── research/
-│   ├── evaluator.py           # A07 lazy 研究输出组合
-│   ├── ic.py                  # A07 IC/Rank IC
-│   ├── quantiles.py           # A07 分层收益
-│   ├── turnover.py            # A07 rank turnover
-│   └── diagnostics.py         # A07 覆盖率和对齐数
-├── portfolio/
-│   ├── base.py                 # A08 组合结果和版本契约
-│   ├── selection.py            # A08 count/quantile 选币
-│   ├── weighting.py            # A08 equal/score/inverse-vol
-│   └── constraints.py          # A08 静态约束和 target version
-├── engine/
-│   ├── vectorized.py           # A08 有状态逐 bar 账本
-│   ├── execution.py            # A08 fill 和 turnover
-│   ├── streaming.py            # A10 跨块持仓/净值状态
-│   ├── costs.py                # A08 fee/slippage
-│   └── funding.py              # A08 funding cashflow
-├── performance/
-│   ├── chunks.py               # A10 左闭右开时间块和 overlap
-│   ├── diagnostics.py          # A10 row/RSS 预算门
-│   └── spool.py                # A10 临时 Parquet parts 与安全清理
-├── metrics/
-│   ├── performance.py         # A09 收益和风险调整指标
-│   ├── risk.py                # A09 exposure/turnover
-│   ├── attribution.py         # A09 return contribution
-│   └── summary.py             # A09 稳定 JSON 摘要
-├── reports/
-│   └── renderer.py            # A09 artifact-only standalone HTML
-├── artifacts/
-│   ├── environment.py         # A09 Git/源码/依赖指纹
-│   └── store.py               # A09 terminal run 原子发布
-└── cli.py
-```
+## Main implementation areas
 
-其中 `application` 负责用例编排，domain-style 计算模块保持无 I/O；`artifacts` 与 `data.storage` 分开，前者保存某次运行结果，后者保存可跨运行复用的市场数据。
+| Area | Existing location |
+|---|---|
+| Data preparation and sources | `application/data_prepare.py`, `data/preparation.py`, `data/` |
+| Universe / factor / label calculation | `universe/`, `factors/`, `labels/` |
+| Single-factor research | `research/evaluator.py`, `research/ic.py`, `research/quantiles.py` |
+| Multifactor contracts and computation | `config/multifactor.py`, `research/multifactor/` |
+| Multifactor execution / portfolio hand-off | `application/multifactor.py`, `application/multifactor_portfolio.py`, `multifactor_cli.py` |
+| Portfolio rules | `portfolio/selection.py`, `portfolio/weighting.py`, `portfolio/constraints.py` |
+| Matrix execution / promotion | `engine/fast_matrix/`, `application/matrix.py` |
+| Event execution / recovery | `engine/event.py`, `engine/isolated.py`, `application/run.py`, `application/chunked.py` |
+| Intent / grants / evidence control | `agent/`, `cli.py` |
+| Immutable output and presentation | `artifacts/`, `metrics/`, `reports/` |
+| Analysis/signal reuse and parameter studies | `application/reuse.py`, `artifacts/reuse.py`, `research/replay_sweep.py` |
+
+Paths in this table are relative to `src/bfbt/`. The table is a component index rather than a
+complete file tree. Catalog indexes and resolves versions; Parquet and immutable manifests retain
+the facts. Data acquisition is separate from execution: engines do not download or repair inputs.
+V1 is retained for compatibility and historical reproduction.
+
+## Further reading
+
+- [Data preparation](data_prepare_de_v1.md): coverage, readiness, exact snapshots and local lineage.
+- [Multifactor reference](../reference/multifactor_research.md) and [design](multifactor_research_v1.md):
+  exact inputs, rolling rules, comparison metrics, human review and limits.
+- [Fast Matrix](v5_fast_matrix_engine.md) and [Event](event.md): execution semantics and capabilities.
+- [Interfaces](../reference/interfaces.md): module contracts and historical interface sketches.
+- [Current state](../maintainer/CURRENT_STATE.md): actual implemented and verified source status.
+
+Public historical market data is the only market interface. BFBT has no account client, credential
+access or live-order path; a formal backtest is not an authorization or readiness claim for live trading.

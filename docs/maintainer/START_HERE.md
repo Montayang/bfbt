@@ -10,15 +10,12 @@ facts rather than chat transcripts and contains no credentials or machine-specif
 3. `ACTIVE_WORK.md` for unfinished or unmerged work.
 4. `DEVELOPMENT_BACKLOG.md` for the consolidated list of confirmed unfinished work and conditional
    directions.
-5. `DATA_ENGINE_PLAN.md` for the local-first data preparation target and next implementation phase.
-6. `SHOWCASE_PLAN.md` for the bounded pre-open-source demonstration target and current preparation.
-7. `AI_AGENT_READINESS.md` for the natural-language research target, readiness gaps, and ordered
-   development backlog.
-8. `ARCHITECTURE_DECISIONS.md` for decisions that cannot be reconstructed safely from one file.
-9. `OPERATIONS.md` for data, artifact, formal-run, report, and background-job handling.
-10. The relevant file under `docs/design/`, `docs/reference/`, `docs/acceptance/`,
-   `docs/research/`, or `strategies/` for the current task.
-11. `.local/CODEX_HANDOFF.md`, when present, for machine-private paths and preferences.
+5. `ARCHITECTURE_DECISIONS.md` for durable engineering decisions.
+6. `OPERATIONS.md` for permissions, artifact handling and formal runs.
+7. Follow task-specific references in `docs/design/`, `docs/reference/`, `docs/acceptance/`,
+   `docs/research/` and `strategies/`. Consult `DATA_ENGINE_PLAN.md` for data work and
+   `AI_AGENT_READINESS.md` for Agent workflow changes.
+8. `.local/CODEX_HANDOFF.md`, when present, for machine-private paths and preferences.
 
 ## Read-only startup check
 

@@ -1,77 +1,72 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="920" viewBox="0 0 1100 920" role="img" aria-labelledby="title desc">
-  <title id="title">BFBT research workflow</title>
-  <desc id="desc">A white-background flowchart from a natural-language research idea through confirmed assumptions, Quick Research, Fast Matrix, human selection, an Event Engine formal backtest, and auditable evidence.</desc>
-  <defs>
-    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
-      <path d="M0 0L9 4.5L0 9Z" fill="#68776f"/>
-    </marker>
-  </defs>
-
-  <rect width="1100" height="920" fill="#ffffff"/>
-
-  <g fill="none" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)">
-    <path d="M550 100V145"/>
-    <path d="M550 225V260"/>
-    <path d="M550 340V375"/>
-    <path d="M550 455V500"/>
-    <path d="M550 620V665"/>
-    <path d="M550 760V805"/>
-    <path d="M680 560H835"/>
-    <path d="M420 560H150V185H310"/>
-  </g>
-
-  <g font-family="system-ui,-apple-system,'Segoe UI',sans-serif" text-anchor="middle">
-    <g>
-      <rect x="310" y="30" width="480" height="70" rx="10" fill="#edf3ef" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="72" fill="#1b2722" font-size="21" font-weight="700">Natural-language research idea</text>
-    </g>
-
-    <g>
-      <rect x="310" y="145" width="480" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="178" fill="#1b2722" font-size="21" font-weight="700">Confirm research assumptions</text>
-      <text x="550" y="205" fill="#68776f" font-size="14">data · clocks · sizing · costs · risk · identity</text>
-    </g>
-
-    <g>
-      <rect x="310" y="260" width="480" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="293" fill="#1b2722" font-size="21" font-weight="700">Quick Research</text>
-      <text x="550" y="320" fill="#68776f" font-size="14">IC · quantiles · coverage · turnover · no account simulation</text>
-    </g>
-
-    <g>
-      <rect x="310" y="375" width="480" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="408" fill="#1b2722" font-size="21" font-weight="700">Fast Matrix</text>
-      <text x="550" y="435" fill="#68776f" font-size="14">portfolio paths · costs · funding · valuation</text>
-    </g>
-
-    <g>
-      <path d="M550 500L680 560L550 620L420 560Z" fill="#fff8ea" stroke="#cb8930" stroke-width="2"/>
-      <text x="550" y="553" fill="#1b2722" font-size="18" font-weight="700">Human selection</text>
-      <text x="550" y="578" fill="#68776f" font-size="13">run a formal backtest?</text>
-    </g>
-
-    <g fill="#68776f" font-size="12" font-weight="700">
-      <text x="730" y="548">KEEP AS RESEARCH</text>
-      <text x="575" y="646" text-anchor="start">FORMAL BACKTEST</text>
-      <text x="177" y="548">REVISE</text>
-    </g>
-
-    <g>
-      <rect x="835" y="520" width="225" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="947.5" y="553" fill="#1b2722" font-size="18" font-weight="700">Research result</text>
-      <text x="947.5" y="578" fill="#68776f" font-size="13">not a completed backtest</text>
-    </g>
-
-    <g>
-      <rect x="310" y="665" width="480" height="95" rx="10" fill="#e0f1ea" stroke="#238c72" stroke-width="2.5"/>
-      <text x="550" y="704" fill="#276f5e" font-size="23" font-weight="750">Event Engine formal backtest</text>
-      <text x="550" y="734" fill="#68776f" font-size="14">positions · fills · risk exits · margin · interrupted-run recovery</text>
-    </g>
-
-    <g>
-      <rect x="310" y="805" width="480" height="85" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
-      <text x="550" y="840" fill="#1b2722" font-size="20" font-weight="700">Reproducible result and audit evidence</text>
-      <text x="550" y="867" fill="#68776f" font-size="13">data version · settings · fills · positions · risk events · fingerprints</text>
-    </g>
-  </g>
-</svg>
+<title id="title">BFBT components and research workflow</title><desc id="desc">Causal inputs, Quick Research, optional predictions and fixed Matrix benchmarks, reviewed strategy rules and allocation, Event experiments, human selection and independent confirmation.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#68776f"/></marker></defs>
+<rect width="1100" height="920" fill="white"/><g font-family="system-ui,Arial,sans-serif" fill="#1b2722">
+<text x="30" y="42" font-size="27" font-weight="700">From research inputs to auditable results</text>
+<text x="30" y="70" font-size="14" fill="#68776f">Illustrative route · choose components for the question · optional modeling can be skipped</text>
+<rect x="25" y="100" width="205" height="680" rx="12" fill="#f7f9f7" stroke="#d3ddd7"/>
+<text x="127.5" y="136" text-anchor="middle" font-size="17" font-weight="700">External Agent / CLI</text>
+<text x="127.5" y="168" text-anchor="middle" font-size="14" font-weight="400">Reviewed intent</text>
+<text x="127.5" y="198" text-anchor="middle" font-size="14" font-weight="400">Resolve ambiguities</text>
+<text x="127.5" y="228" text-anchor="middle" font-size="14" font-weight="400">Local action plans</text>
+<text x="127.5" y="258" text-anchor="middle" font-size="14" font-weight="400">Separate approvals</text>
+<text x="127.5" y="288" text-anchor="middle" font-size="14" font-weight="400">Recorded hand-offs</text>
+<text x="127.5" y="318" text-anchor="middle" font-size="14" font-weight="400">Routes depend on</text>
+<text x="127.5" y="348" text-anchor="middle" font-size="14" font-weight="400">the question.</text>
+<text x="127.5" y="378" text-anchor="middle" font-size="14" font-weight="400">Existing strategies</text>
+<text x="127.5" y="408" text-anchor="middle" font-size="14" font-weight="400">can use Event.</text>
+<text x="127.5" y="438" text-anchor="middle" font-size="14" font-weight="400">Multifactor has</text>
+<text x="127.5" y="468" text-anchor="middle" font-size="14" font-weight="400">dedicated commands.</text>
+<rect x="865" y="175" width="210" height="285" rx="12" fill="#f7f9f7" stroke="#d3ddd7"/>
+<text x="970.0" y="211" text-anchor="middle" font-size="17" font-weight="700">Research controls</text>
+<text x="970.0" y="243" text-anchor="middle" font-size="14" font-weight="400">Point-in-time data</text>
+<text x="970.0" y="273" text-anchor="middle" font-size="14" font-weight="400">Explicit clocks</text>
+<text x="970.0" y="303" text-anchor="middle" font-size="14" font-weight="400">Mature training labels</text>
+<text x="970.0" y="333" text-anchor="middle" font-size="14" font-weight="400">Frozen holdout recipe</text>
+<text x="970.0" y="363" text-anchor="middle" font-size="14" font-weight="400">Turnover / cost review</text>
+<text x="970.0" y="393" text-anchor="middle" font-size="14" font-weight="400">Candidate freeze</text>
+<rect x="865" y="490" width="210" height="290" rx="12" fill="#f7f9f7" stroke="#d3ddd7"/>
+<text x="970.0" y="526" text-anchor="middle" font-size="17" font-weight="700">Shared evidence</text>
+<text x="970.0" y="558" text-anchor="middle" font-size="14" font-weight="400">Config / data identity</text>
+<text x="970.0" y="588" text-anchor="middle" font-size="14" font-weight="400">Source / dependencies</text>
+<text x="970.0" y="618" text-anchor="middle" font-size="14" font-weight="400">Immutable artifacts</text>
+<text x="970.0" y="648" text-anchor="middle" font-size="14" font-weight="400">Checkpoints / recovery</text>
+<text x="970.0" y="678" text-anchor="middle" font-size="14" font-weight="400">Local bilingual reports</text>
+<rect x="270" y="100" width="560" height="55" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="125" text-anchor="middle" font-size="19" font-weight="700">Research intent and assumptions</text>
+<text x="550" y="147" text-anchor="middle" font-size="13" fill="#68776f">Question · period · clocks · costs · required decisions</text>
+<path d="M550 155V172" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="175" width="560" height="65" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="200" text-anchor="middle" font-size="19" font-weight="700">Data preparation and factor inputs</text>
+<text x="550" y="222" text-anchor="middle" font-size="13" fill="#68776f">Coverage → quality → snapshot · PIT universe · causal factors</text>
+<path d="M550 240V257" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="260" width="560" height="65" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="285" text-anchor="middle" font-size="19" font-weight="700">Quick Research</text>
+<text x="550" y="307" text-anchor="middle" font-size="13" fill="#68776f">IC / Rank IC · quantiles · coverage · Rank turnover</text>
+<path d="M550 325V342" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="345" width="560" height="75" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="550" y="374" text-anchor="middle" font-size="19" font-weight="700">Optional multifactor research</text>
+<text x="550" y="396" text-anchor="middle" font-size="13" fill="#68776f">Equal-weight / OLS / Ridge · rolling OOS predictions</text>
+<text x="550" y="411" text-anchor="middle" font-size="11" fill="#68776f">Optional: saved signals can go directly to strategy review</text>
+<path d="M550 420V437" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="440" width="560" height="90" rx="10" fill="#fff8ea" stroke="#cb8930" stroke-width="2"/>
+<text x="550" y="469" text-anchor="middle" font-size="19" font-weight="700">Optional fixed Fast Matrix prediction benchmark</text>
+<text x="550" y="491" text-anchor="middle" font-size="13" fill="#68776f">Freeze a simple mapping; evaluate prediction economics</text>
+<text x="550" y="521" text-anchor="middle" font-size="11" fill="#68776f">Existing strategies can enter Event directly</text>
+<path d="M550 530V547" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="550" width="560" height="65" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="575" text-anchor="middle" font-size="19" font-weight="700">Rules + basic allocation → review / freeze</text>
+<text x="550" y="597" text-anchor="middle" font-size="13" fill="#68776f">Periodic / conditional entry · fixed / trailing exits · finite grid</text>
+<path d="M550 615V632" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="635" width="560" height="55" rx="10" fill="#fff8ea" stroke="#cb8930" stroke-width="2"/>
+<text x="550" y="660" text-anchor="middle" font-size="19" font-weight="700">Event strategy and parameter experiments</text>
+<text x="550" y="682" text-anchor="middle" font-size="13" fill="#68776f">Independent development / validation accounts and full audit</text>
+<path d="M550 690V707" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="710" width="560" height="70" rx="10" fill="#e0f1ea" stroke="#238c72" stroke-width="2"/>
+<text x="550" y="739" text-anchor="middle" font-size="19" font-weight="700">Human selection → independent Event confirmation</text>
+<text x="550" y="761" text-anchor="middle" font-size="13" fill="#68776f">Freeze candidate and acceptance before opening holdout</text>
+<path d="M550 780V807" stroke="#68776f" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="270" y="810" width="560" height="80" rx="10" fill="#f7f9f7" stroke="#d3ddd7" stroke-width="2"/>
+<text x="550" y="839" text-anchor="middle" font-size="19" font-weight="700">Auditable research and formal evidence</text>
+<text x="550" y="861" text-anchor="middle" font-size="13" fill="#68776f">Exact data / config / source · models · holdings · events</text>
+</g></svg>
