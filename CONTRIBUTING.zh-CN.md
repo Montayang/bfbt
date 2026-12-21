@@ -29,6 +29,8 @@ python -B -m pytest -q
 ## 不可破坏的合同
 
 - 保持 `Quick Research -> Fast Matrix -> Event 引擎` 的职责分离。
+- 区分可选多因子预测、标的权重和账户执行，复用组合模块，保留组合审阅/冻结与后续 Event
+  人工晋级。[组成概览](docs/design/architecture.zh-CN.md)同时说明数据、控制和审计设施。
 - 保持时点化数据、下一根 K 线成交、显式成本和 UTC `[start, end)` 语义。
 - Event 引擎的正式全市场运行必须分块、有限内存、可 checkpoint/恢复，并与连续执行经济等价。
 - 不覆盖成功或失败的终态 run；修订必须获得新身份。

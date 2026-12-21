@@ -8,6 +8,11 @@
 
 如果 `data/backtest/datasets/tutorial` 还不存在，请先完成 [`beginner_tutorial.zh-CN.md`](beginner_tutorial.zh-CN.md)。如果只是修改内置因子的窗口或预处理，只需编辑因子配置；本教程针对需要新公式的情况。
 
+因子实现只提供输入，不证明预测有效或决定最终仓位。可先做 Quick Research 诊断，按需用
+[多因子研究](../reference/multifactor_research.zh-CN.md)评估互补信号，再审阅/冻结组合规则，
+经专用入口交接 Matrix。多因子适配要求原始因子结果，不能直接重复标准化本教程已经 rank
+处理的值。完整关系见[架构概览](../design/architecture.zh-CN.md)。
+
 ## 1. 示例因子
 
 参考实现是 Amihud 风格的滚动非流动性因子：

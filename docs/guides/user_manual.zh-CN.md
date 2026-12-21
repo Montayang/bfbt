@@ -3,8 +3,42 @@
 [English](user_manual.md)
 
 本文面向需要在本地使用 Binance USDⓈ-M 永续合约数据进行截面因子研究和正式
-回测的用户。系统覆盖数据准备、Quick Research、Fast Matrix 与 Event 正式回测；各层均
-保留精确输入、配置、源码、依赖和结果身份。
+回测的用户。系统包括数据与因子基础、可选建模、组合人工决策、组合研究和正式模拟，
+各组成保留精确输入、配置、源码、依赖和结果身份。
+
+## Event 保证金选择
+
+沿用原策略时默认简化全仓。想试逐仓，可以直接对 Agent 说下列内容。
+
+> 保留我的选币、调仓、手续费和止损规则，用 Event 逐仓模拟。杠杆 5 倍，
+> 假设维持保证金率 0.5%，强平附加费率 1%。先核实基础标记价格覆盖并冻结方案。
+> 在授权范围内执行后，列出强平次数、合约、触发线、接管价、费用和穿仓差额。
+
+这些费率是研究假设。Agent 应明确每合约独立锁定、无自动追加、逐根标记检查和冲突时强平优先。
+报告中从风险事件查看接管明细，运行警告中查看累计费用。完整耗尽后停止开仓。
+见[规则与限制](../design/event.md)和[配置示例](../../configs/backtest_event.example.yaml)。
+
+选中时点的“关联成交合计”按实际成交显示手续费与滑点金额（USDT），强平附加费已包含在手续费内。
+“本期入账”按曲线对应账本区间的期初权益列出手续费、滑点及带符号的资金费。
+开盘成交可能到下一条账本才入账。两行反映同一笔成本的不同口径，不能相加。
+没有关联成交时会明确提示，历史记录无法还原的成本显示为不可用。
+
+## 系统组成
+
+| 组成 | 用户在这里完成什么 |
+|---|---|
+| 数据准备 | 只读覆盖规划、按授权准备数据、校验 Snapshot 与就绪状态 |
+| 合约池、因子和标签 | 确认历史资格、因果输入、可用时间和未来收益口径 |
+| Quick Research | 不模拟账户的单因子诊断 |
+| 可选的多因子研究 | 等权/OLS/Ridge 滚动训练、参数与样本外配对比较 |
+| 组合规则和人工审阅 | 分数转仓位；基础规则 → 人工接受或微调 → 冻结配置 |
+| Fast Matrix / Event | 常规组合经济性研究 / 按时间模拟账户的正式回测 |
+| Agent 与治理 | 审阅意图、分别授权、成本和证据；多因子训练/留出隔离 |
+| 产物与报告 | 精确身份、不可变结果、各模块的恢复及双语审计视图 |
+
+完整关系见[架构概览](../design/architecture.zh-CN.md)。可以停在因子诊断或预测，单因子也可
+跳过回归。多因子专用交接会校验组合审阅与冻结；既有底层 Matrix 命令仍接收调用者提供的
+目标计划。通用 Agent 记录式阶段尚未自动纳入多因子建模。
 
 ## 1. 先了解边界
 
@@ -22,6 +56,10 @@ bfbt 是离线研究系统，不是实盘下单程序：
 - 一年全市场属于容量验收，不是当前低内存服务器的日常流程。
 
 ## 2. 核心概念
+
+联合因子预测可使用[多因子研究模块](../reference/multifactor_research.zh-CN.md)，比较等权、
+OLS、Ridge 的滚动样本外能力；继续组合研究时采用“基础规则 → 人工审阅或微调 → 冻结配置
+→ Fast Matrix”，复用现有组合模块。
 
 正式回测不是直接读取一批 CSV，而是使用一条不可变的数据链：
 
@@ -492,7 +530,7 @@ bfbt report RUN_ID \
 - `chunked`：正式运行推荐，按时间块计算 factor/universe/targets，并用跨块账本
   执行交易。
 
-当前约 2 GiB RAM 的服务器建议从下面的保守值开始：
+如果只有约 2 GiB RAM，可从下面的保守值开始：
 
 ```yaml
 performance:
@@ -595,7 +633,11 @@ lookback/universe window；末端必须覆盖 signal delay 后的下一根 K 线
 
 Fast Matrix 是 Event 引擎经济语义下的研究后端，不是正式回测的替代品。配置使用
 `engine.backend=fast_matrix`、`engine.purpose=research`；准备好版本化行情 parquet、规范化
-TargetSchedule parquet、完整调仓时间 JSON 和父 SignalSnapshot hash 后运行：
+TargetSchedule parquet、完整调仓时间 JSON 和父 SignalSnapshot hash 后运行。
+
+目标生成是独立的组合规则操作。多因子信号请使用[组合人工交接](../reference/multifactor_research.zh-CN.md)
+审阅或调整规则、冻结配置并保留模型来源。下面的底层命令只接收已经生成的目标计划，
+不会创建建模研究或人工审阅记录：
 
 ```bash
 bfbt research matrix-run targets.parquet bars.parquet \
@@ -725,3 +767,12 @@ bfbt --help
 bfbt data --help
 bfbt run --help
 ```
+
+## 缺价恢复
+
+[缺价恢复](../reference/missing_price_policy.zh-CN.md)
+
+
+Matrix局部缺价使用独立[政策](../reference/fast_matrix_missing_price.zh-CN.md)，需新配置显式冻结；
+旧回归可用 `bfbt research multifactor report-rebuild` 校验后生成全新离线报告，无需重训，
+见[多因子说明](../reference/multifactor_research.zh-CN.md)。

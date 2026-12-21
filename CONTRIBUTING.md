@@ -33,6 +33,9 @@ claims follow the [extension policy](docs/reference/extension_policy.md).
 ## Non-negotiable contracts
 
 - Preserve the `Quick Research -> Fast Matrix -> Event Engine` responsibility boundary.
+- Keep optional multifactor predictions separate from portfolio weights and account execution;
+  reuse the existing portfolio builder and preserve human review/freeze and later Event promotion.
+  The [component overview](docs/design/architecture.md) also covers data, control and audit facilities.
 - Preserve point-in-time data, next-bar execution, explicit costs, and UTC `[start, end)` semantics.
 - Formal full-market Event Engine runs must be chunked, bounded in memory, checkpointable/recoverable,
   and economically equivalent to continuous execution.

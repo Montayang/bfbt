@@ -5,6 +5,17 @@
 文档按用途分类。第一次使用系统从“使用指南”开始；开发或审阅引擎时从“架构设计”与
 “参考资料”开始。
 
+[研究功能更新与兼容说明](reference/research_update.zh-CN.md)
+
+## 先了解各组成如何连接
+
+[架构概览](design/architecture.zh-CN.md)说明数据准备、时点因子输入、Quick Research、可选
+多因子预测、组合人工审阅、Fast Matrix 和 Event 的关系，以及贯穿其中的意图/授权、治理、
+不可变产物和报告。单因子可跳过建模，已有策略可使用直接执行入口。通用 Agent 记录式路线
+与多因子独立入口各有当前合同，不代表自动挑选候选。
+
+先看[与 Agent 对话示例](guides/prediction_market_workflow.zh-CN.md)。预测市场单独使用 [BTC 五分钟历史频率与卖价区间策略](reference/prediction_btc_5m.zh-CN.md)，后续范围见[预测市场研究路线](design/prediction_markets.zh-CN.md)。
+
 ## 维护与交接
 
 - [`maintainer/START_HERE.md`](maintainer/START_HERE.md)：新维护任务与 Codex 会话入口。
@@ -14,7 +25,6 @@
   研究与开发主线、待用户决定事项和条件性方向。
 - [`maintainer/DATA_ENGINE_PLAN.md`](maintainer/DATA_ENGINE_PLAN.md)：面向个人研究者的数据处理
   子系统目标与下一阶段开发规划。
-- [`maintainer/SHOWCASE_PLAN.md`](maintainer/SHOWCASE_PLAN.md)：工程级开源前的受控展示版本范围、验收与实施顺序。
 - [`maintainer/AI_AGENT_READINESS.md`](maintainer/AI_AGENT_READINESS.md)：自然语言研究工作流的
   当前基础、欠缺和实施顺序。
 - [`maintainer/ARCHITECTURE_DECISIONS.md`](maintainer/ARCHITECTURE_DECISIONS.md)：跨会话架构决策。
@@ -37,14 +47,23 @@
 
 ## 使用指南
 
+- [Event 全仓与逐仓](design/event.md) · [逐仓配置](../configs/backtest_event.example.yaml)
+
 - [`guides/ai_agent_guide.zh-CN.md`](guides/ai_agent_guide.zh-CN.md)：完全不会编程的用户如何
   准备 Ubuntu 服务器、安装 BFBT、接入 Agent，再通过自然语言和逐阶段授权完成研究。
-- [`../showcase/README.zh-CN.md`](../showcase/README.zh-CN.md)：面向普通用户的三层报告自助导览。
+- [`../showcase/README.zh-CN.md`](../showcase/README.zh-CN.md)：在线报告实例、本地多因子报告和
+  组合决定记录的自助导览。
 - [`guides/beginner_tutorial.zh-CN.md`](guides/beginner_tutorial.zh-CN.md)：从真实数据下载开始，按步骤跑出第一份回测报告。
 - [`guides/custom_factor_tutorial.zh-CN.md`](guides/custom_factor_tutorial.zh-CN.md)：实现、注册、测试一个全新截面因子，并在入门教程数据集上回测。
 - [`guides/user_manual.zh-CN.md`](guides/user_manual.zh-CN.md)：完整命令、配置、结果解读与排错手册。
 
 ## 参考资料
+
+- [Fast Matrix 交互报告](reference/matrix_reports.zh-CN.md)：与 Event 共用的交互界面、
+  完整调仓分页及两种保存格式的免重算报告重建。
+
+- [多因子预测研究](reference/multifactor_research.zh-CN.md)：等权/OLS/Ridge 滚动预测，以及
+  复用现有组合模块的人工审阅、冻结配置和 Fast Matrix 交接。
 
 - [`reference/configuration.md`](reference/configuration.md)：配置字段、默认值和校验规则。
 - [`reference/data_contract.md`](reference/data_contract.md)：事实表、派生表和运行产物 schema。
@@ -59,10 +78,8 @@
 ## 架构设计
 
 - [`design/system_design.md`](design/system_design.md)：系统目标、输入输出、时序和正确性约束。
-- [`design/architecture.md`](design/architecture.md)：模块结构和端到端数据流摘要。
-- [`design/implementation_plan.md`](design/implementation_plan.md)：第一版实施阶段与完成标准。
-- [`design/v2_design.md`](design/v2_design.md)：Event 引擎的功能语义、事件模型、状态边界和配置草案。
-- [`design/v2_implementation_plan.md`](design/v2_implementation_plan.md)：Event 引擎 A12–A18 实施路线与完成标准。
+- [架构概览](design/architecture.zh-CN.md)：主要组成、可选路线及贯穿流程的控制/证据设施。
+- [`design/event.md`](design/event.md)：Event 引擎的功能语义、事件模型、状态边界和配置草案。
 - [`design/v3_low_memory_design.md`](design/v3_low_memory_design.md)：第三阶段全市场分钟回测的时间分块、恢复和 6 GiB 内存设计。
 - [`design/v4_reusable_analysis_and_fast_replay.md`](design/v4_reusable_analysis_and_fast_replay.md)：第四阶段可复用分析、分层失效、稀疏交易回放和参数扫描设计。
 - [`design/v5_fast_matrix_engine.md`](design/v5_fast_matrix_engine.md)：第五阶段 Fast Matrix
@@ -76,12 +93,10 @@
 
 ## 验收记录
 
-- [`acceptance/plan.md`](acceptance/plan.md)：第一版 A01–A11 验收规划和当前状态。
-- [`acceptance/v2_plan.md`](acceptance/v2_plan.md)：Event 引擎 A12–A18 协作、测试和提交规则。
-- [`acceptance/v3_plan.md`](acceptance/v3_plan.md)：第三阶段 A19–A25 低内存执行与真实策略验收路线。
-- [`acceptance/v4_plan.md`](acceptance/v4_plan.md)：第四阶段 A27–A30 可复用分析、快速回放、参数 sweep 与因子交叉验收路线。
-- [`acceptance/v5_plan.md`](acceptance/v5_plan.md)：第五阶段 A31–A35 Fast Matrix 合同、
-  经济内核、批量研究、正式提升和真实性能验收路线。
+- [A60](acceptance/A60.md) 记录逐仓、强平、信号回放及分块恢复验收。
+
+- [A55](acceptance/A55.md)：Matrix/Event 共享报告界面、有界完整记录和保存结果重建。
+
 - [`acceptance/real_e2e.md`](acceptance/real_e2e.md)：真实联网全链路验收记录。
 - [`acceptance/A01.md`](acceptance/A01.md) 至 [`acceptance/A10.md`](acceptance/A10.md)：各阶段环境、步骤、预期结果与故障定位。
 - [`acceptance/A10_live.md`](acceptance/A10_live.md)：一年全市场容量测试补充手册。
@@ -128,3 +143,18 @@
   可恢复阶段、人工晋级和证据引用。
 - [`acceptance/A44.md`](acceptance/A44.md)：锁文件完整性、tag/版本一致性、分发包内容、校验和、
   依赖更新与 Release 自动化。
+- [多因子验收 A47](acceptance/A47.md)：滚动模型、样本外比较、恢复和组合人工交接，含明确的
+  本机运行环境资格说明。
+
+## 研究功能与验收索引
+
+| 研究环节 | 用法与设计 | 合成验收 |
+|---|---|---|
+| 因子诊断与预测 | [Quick 报告](reference/quick_research_reports.zh-CN.md)、[滚动多因子模型](reference/multifactor_research.zh-CN.md) | [A47](acceptance/A47.md)、[A49](acceptance/A49.md)、[A50](acceptance/A50.md) |
+| 组合基准 | [局部缺价](reference/fast_matrix_missing_price.zh-CN.md)、[执行规则](design/matrix_local_missing_price.md)、[审计存储](reference/matrix_audit_storage.zh-CN.md)、[恢复](design/matrix_audit_storage.md) | [A48](acceptance/A48.md)、[A53](acceptance/A53.md) |
+| Event 执行 | [缺价](reference/missing_price_policy.zh-CN.md)、[资金费](reference/event_funding.zh-CN.md)、[保证金与强平](design/event.md) | [A46](acceptance/A46.md)、[A54](acceptance/A54.md)、[A60](acceptance/A60.md) |
+| 策略实验 | [信号策略](reference/strategy_research.zh-CN.md)、[排名模板](reference/rank_templates.zh-CN.md)、[风险配仓](reference/risk_allocation.zh-CN.md)、[操作示例](guides/risk_allocation_workflow.zh-CN.md) | [A51](acceptance/A51.md)、[A52](acceptance/A52.md)、[A57](acceptance/A57.md) |
+| 交互报告 | [Matrix 与 Event 报告导航](reference/matrix_reports.zh-CN.md) | [A55](acceptance/A55.md)、[A56](acceptance/A56.md) |
+| 预测市场 | [BTC 五分钟规则](reference/prediction_btc_5m.zh-CN.md)、[Agent 工作流](guides/prediction_market_workflow.zh-CN.md) | [A58](acceptance/A58.md)、[A59](acceptance/A59.md) |
+
+多人环境的任务隔离与资源控制见[策略研究设计](design/signal_strategy_research_v1.zh-CN.md)和[运行接入方案](design/signal_strategy_runtime_integration.zh-CN.md)。

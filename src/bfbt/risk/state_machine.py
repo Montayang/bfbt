@@ -1,9 +1,10 @@
-"""Bounded V2 stop-loss, take-profit, trailing, and portfolio risk state."""
+"""Bounded Event stop-loss, take-profit, trailing, and portfolio risk state."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import Enum
 from math import isfinite
 from typing import Mapping
 
@@ -88,6 +89,11 @@ _RISK_SNAPSHOT_SCHEMA = {
 }
 
 
+class MissingPriceReason(str, Enum):
+    DATA_GAP_EXIT = "DATA_GAP_EXIT"
+    DELAYED_STRATEGY_EXIT = "DELAYED_STRATEGY_EXIT"
+
+
 class RiskEvaluationError(ValueError):
     """Risk inputs cannot produce an unambiguous no-lookahead decision."""
 
@@ -122,6 +128,7 @@ class _Pending:
     reference_price: float | None
     reason_code: str
     priority: int
+    trigger_time: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -178,7 +185,7 @@ def _frame(
 ) -> pl.DataFrame:
     if not rows:
         return _empty(schema)
-    return pl.DataFrame(rows).select(list(schema)).cast(schema)
+    return pl.DataFrame(rows, schema=schema).select(list(schema))
 
 
 class RiskStateMachine:
@@ -193,6 +200,7 @@ class RiskStateMachine:
         max_risk_state_rows: int = 20_000,
         max_pending_risk_intents: int = 20_000,
         checkpoint: RiskCheckpoint | None = None,
+        defer_missing_prices: bool = False,
     ) -> None:
         if not run_id or run_id.lower() == "latest":
             raise RiskEvaluationError("run_id must be explicit")
@@ -200,12 +208,14 @@ class RiskStateMachine:
             raise RiskEvaluationError("initial_equity must be positive and finite")
         if max_risk_state_rows < 1 or max_pending_risk_intents < 1:
             raise RiskEvaluationError("risk state budgets must be positive")
+        self.defer_missing_prices = defer_missing_prices
         self.config = config
         self.initial_equity = initial_equity
         self.run_id = run_id
         self.max_risk_state_rows = max_risk_state_rows
         self.max_pending_risk_intents = max_pending_risk_intents
         self._interval_seconds = duration_seconds(config.evaluation_interval)
+        self.merged_diagnostics: list[dict[str, object]] = []
         self._positions: dict[str, _RiskPosition] = {}
         self._cooldowns: dict[str, _Cooldown] = {}
         self._pending: dict[str, _Pending] = {}
@@ -224,6 +234,8 @@ class RiskStateMachine:
             "max_pending_risk_intents": max_pending_risk_intents,
             "run_id": run_id,
         }
+        if defer_missing_prices:
+            identity["missing_price_policy"] = "automatic-missing-price/v1"
         self.risk_version = f"a16-{content_sha256(identity)[:24]}"
 
     def _restore(self, checkpoint: RiskCheckpoint) -> None:
@@ -269,6 +281,7 @@ class RiskStateMachine:
                     else float(row["reference_price"])
                 ),
                 priority=int(row["priority"]),
+                trigger_time=row.get("trigger_time", row["fill_time"]),
             )
             for row in checkpoint.pending_intents.to_dicts()
         }
@@ -316,10 +329,11 @@ class RiskStateMachine:
                     "reduce_fraction": item.reduce_fraction,
                     "reason_code": item.reason_code,
                     "priority": item.priority,
+                    **({"trigger_time": item.trigger_time or item.fill_time} if self.defer_missing_prices else {}),
                 }
                 for item in sorted(self._pending.values(), key=lambda value: value.symbol)
             ],
-            _PENDING_SCHEMA,
+            {**_PENDING_SCHEMA, **({"trigger_time": UTC_MS} if self.defer_missing_prices else {})},
         )
         return RiskCheckpoint(
             evaluation_count=self._evaluation_count,
@@ -339,18 +353,20 @@ class RiskStateMachine:
         *,
         equity: float,
         price_source: str,
+        clock: tuple[datetime, datetime] | None = None,
     ) -> RiskEvaluation:
         """Evaluate one complete risk-clock snapshot after its intrabar range is known."""
 
+        self.merged_diagnostics = []
         if price_source != self.config.trigger_price:
             raise RiskEvaluationError(
                 f"price_source={price_source} does not match trigger_price="
                 f"{self.config.trigger_price}"
             )
-        if not isfinite(equity) or equity <= 0:
+        if not isfinite(equity) or equity < 0 or (not self.config.enforce_liquidation and equity == 0):
             raise RiskEvaluationError("equity must be positive and finite")
-        bar_rows, opened_at, closed_at = self._bars(bars)
-        if any(item.fill_time <= opened_at for item in self._pending.values()):
+        bar_rows, opened_at, closed_at = self._bars(bars, clock=clock)
+        if not self.defer_missing_prices and any(item.fill_time <= opened_at for item in self._pending.values()):
             raise RiskEvaluationError(
                 "due risk intents must be drained before evaluating their fill bar"
             )
@@ -365,7 +381,7 @@ class RiskStateMachine:
             for symbol in expired:
                 self._cooldowns.pop(symbol, None)
         missing_position_bars = set(position_rows) - set(bar_rows)
-        if missing_position_bars:
+        if missing_position_bars and not self.defer_missing_prices:
             raise RiskEvaluationError(
                 f"risk bars are missing held symbols: {sorted(missing_position_bars)}"
             )
@@ -387,8 +403,7 @@ class RiskStateMachine:
                 )
             event_type, reason, level = portfolio_trigger
             event_id = self._event_id(closed_at, None, event_type)
-            events.append(
-                self._event_row(
+            portfolio_event = self._event_row(
                     event_id=event_id,
                     evaluation_time=closed_at,
                     symbol=None,
@@ -401,8 +416,22 @@ class RiskStateMachine:
                     fill_time=closed_at,
                     reason=reason,
                 )
-            )
+            if not self.defer_missing_prices:
+                events.append(portfolio_event)
             for symbol, row in sorted(position_rows.items()):
+                if self.defer_missing_prices:
+                    if symbol in self._pending:
+                        old = self._pending[symbol]
+                        merged = replace(old, priority=int(EventPriority.PORTFOLIO_RISK),
+                                         reduce_fraction=1.0, action="close")
+                        if merged != old:
+                            self.merged_diagnostics.append(dict(symbol=symbol, event_id=old.event_id,
+                                trigger_time=closed_at, reason=event_type))
+                        self._pending[symbol] = merged
+                        continue
+                    event_id = self._event_id(closed_at, symbol, event_type)
+                    events.append({**portfolio_event, "event_id": event_id, "symbol": symbol,
+                                   "direction": row["direction"]})
                 self._queue(
                     event_id=event_id,
                     fill_time=closed_at,
@@ -418,6 +447,21 @@ class RiskStateMachine:
         else:
             for symbol, row in sorted(position_rows.items()):
                 if symbol in self._pending:
+                    if self.defer_missing_prices and symbol in bar_rows:
+                        trigger = self._symbol_trigger(self._positions[symbol], bar_rows[symbol])
+                        if trigger is not None:
+                            event_type, reason, level, observed, rule = trigger
+                            item = self._pending[symbol]
+                            fraction = 1.0 if rule.action == "close" else float(rule.reduce_fraction)
+                            merged = replace(item, priority=min(item.priority, int(EventPriority.SYMBOL_RISK)),
+                                             reduce_fraction=max(item.reduce_fraction, fraction),
+                                             action="close" if max(item.reduce_fraction, fraction) >= 1 else "reduce_fraction")
+                            if merged != item:
+                                self.merged_diagnostics.append(dict(symbol=symbol, event_id=item.event_id,
+                                    trigger_time=closed_at, reason=event_type))
+                            self._pending[symbol] = merged
+                    continue
+                if symbol not in bar_rows:
                     continue
                 state = self._positions[symbol]
                 maximum = self.config.max_triggers_per_symbol
@@ -491,6 +535,7 @@ class RiskStateMachine:
         open_time: datetime,
         opening_prices: Mapping[str, float],
         positions: pl.DataFrame | pl.LazyFrame,
+        same_bar_only: bool = False,
     ) -> RiskFillBatch:
         """Create risk instructions at the actual next open, including gap prices."""
 
@@ -499,18 +544,23 @@ class RiskStateMachine:
         overdue = [
             item for item in self._pending.values() if item.fill_time < open_time
         ]
-        if overdue:
+        if overdue and not self.defer_missing_prices:
             raise RiskEvaluationError("pending risk intent passed its fill_time")
         due = sorted(
-            (item for item in self._pending.values() if item.fill_time == open_time),
+            (item for item in self._pending.values() if item.fill_time <= open_time),
             key=lambda item: (item.priority, item.symbol),
         )
         position_rows = self._position_rows(positions)
         rows: list[dict[str, object]] = []
         for item in due:
+            if same_bar_only and (item.reference_price is None or item.fill_time != open_time):
+                continue
+            if self.defer_missing_prices and item.symbol not in opening_prices:
+                continue
             price = float(
                 item.reference_price
-                if item.reference_price is not None
+                if (item.reference_price is not None and item.fill_time == open_time
+                    and (not self.defer_missing_prices or same_bar_only))
                 else opening_prices.get(item.symbol, float("nan"))
             )
             if not isfinite(price) or price <= 0:
@@ -560,9 +610,76 @@ class RiskStateMachine:
             instructions=_frame(rows, _FILL_SCHEMA), checkpoint=self.checkpoint()
         )
 
+    def on_liquidation(self, symbol: str, at: datetime) -> pl.DataFrame:
+        """Cancel any stale exit and retain the same re-entry discipline as risk exits."""
+        item = self._pending.pop(symbol, None)
+        self._positions.pop(symbol, None)
+        self._activate_cooldown(symbol)
+        self._check_state_budget()
+        if item is None:
+            return _empty(_FILL_SCHEMA)
+        return _frame([{
+            "instruction_id": "cancel-" + item.event_id,
+            "source_event_id": item.event_id, "decision_time": item.fill_time,
+            "fill_time": at, "symbol": symbol, "side": "FLAT",
+            "instruction_mode": "risk_reduce", "requested_delta_notional": 0.0,
+            "constrained_delta_notional": 0.0, "reference_price": None,
+            "reason_code": item.reason_code, "priority": item.priority, "run_id": self.run_id,
+        }], _FILL_SCHEMA)
+
+    def queue_missing_exit(
+        self,
+        *,
+        symbol: str,
+        direction: str,
+        planned_time: datetime,
+        trigger_time: datetime,
+        fraction: float = 1.0,
+        protection: bool = False,
+    ) -> pl.DataFrame:
+        """Queue a native protective/deferred reduction; never replay an entry."""
+        if not self.defer_missing_prices or not isfinite(fraction) or not 0 < fraction <= 1:
+            raise RiskEvaluationError(
+                "missing exit requires the versioned policy and a valid reduction fraction"
+            )
+        event_type = "data_gap_exit" if protection else "delayed_strategy_exit"
+        priority = (
+            EventPriority.SYMBOL_RISK if protection else EventPriority.SCHEDULED_STRATEGY
+        )
+        existing = self._pending.get(symbol)
+        if existing is not None:
+            fraction = max(existing.reduce_fraction, fraction)
+            self._pending[symbol] = replace(
+                existing, priority=min(existing.priority, int(priority)),
+                reduce_fraction=fraction, action="close" if fraction >= 1 else "reduce_fraction",
+            )
+            return _empty(RISK_EVENT_SCHEMA)
+        event_id = self._event_id(trigger_time, symbol, event_type)
+        reason = (
+            MissingPriceReason.DATA_GAP_EXIT if protection
+            else MissingPriceReason.DELAYED_STRATEGY_EXIT
+        )
+        action = "close" if fraction >= 1 else "reduce_fraction"
+        self._queue(
+            event_id=event_id, fill_time=planned_time, symbol=symbol,
+            event_type=event_type, direction=direction, action=action,
+            reduce_fraction=fraction, reason=reason, priority=priority, trigger_time=trigger_time,
+        )
+        self._check_pending_budget()
+        return _frame([
+            self._event_row(
+                event_id=event_id, evaluation_time=trigger_time, symbol=symbol,
+                event_type=event_type, direction=direction, entry_price=None,
+                trigger_level=0.0, observed_price=0.0, action=action,
+                fill_time=planned_time, reason=reason,
+            )
+        ], RISK_EVENT_SCHEMA)
+
     def reentry_decision(
         self, symbol: str, *, scheduled_rebalance: bool
     ) -> ReentryDecision:
+        if self.defer_missing_prices and symbol in self._pending:
+            return ReentryDecision(symbol, False, V2ReasonCode.COOLDOWN_ACTIVE.value, None)
         cooldown = self._cooldowns.get(symbol)
         if cooldown is None:
             return ReentryDecision(symbol, True, V2ReasonCode.ACCEPTED.value, None)
@@ -590,7 +707,8 @@ class RiskStateMachine:
         )
 
     def _bars(
-        self, bars: pl.DataFrame | pl.LazyFrame
+        self, bars: pl.DataFrame | pl.LazyFrame,
+        *, clock: tuple[datetime, datetime] | None = None,
     ) -> tuple[dict[str, dict[str, object]], datetime, datetime]:
         frame = bars.collect(engine="streaming") if isinstance(bars, pl.LazyFrame) else bars
         required = {
@@ -611,6 +729,8 @@ class RiskStateMachine:
         ).sort("symbol")
         opens = normalized["open_time"].unique().to_list()
         closes = normalized["close_time"].unique().to_list()
+        if not opens and self.defer_missing_prices and clock is not None:
+            opens, closes = [clock[0]], [clock[1]]
         if len(opens) != 1 or len(closes) != 1:
             raise RiskEvaluationError("one risk snapshot must share open_time/close_time")
         opened_at = opens[0]
@@ -759,9 +879,10 @@ class RiskStateMachine:
         direction: str,
         action: str,
         reduce_fraction: float,
-        reason: V2ReasonCode,
+        reason: V2ReasonCode | MissingPriceReason,
         priority: EventPriority,
         reference_price: float | None = None,
+        trigger_time: datetime | None = None,
     ) -> None:
         existing = self._pending.get(symbol)
         if existing is not None and existing.priority <= int(priority):
@@ -777,6 +898,7 @@ class RiskStateMachine:
             reason_code=reason.value,
             reference_price=reference_price,
             priority=int(priority),
+            trigger_time=trigger_time or fill_time,
         )
 
     def _activate_cooldown(self, symbol: str) -> None:
@@ -789,6 +911,8 @@ class RiskStateMachine:
     def _update_extremes(self, bars: dict[str, dict[str, object]]) -> None:
         for symbol, state in self._positions.items():
             bar = bars.get(symbol)
+            if bar is None and self.defer_missing_prices:
+                continue
             if bar is None:
                 raise RiskEvaluationError(f"missing risk bar for held symbol {symbol}")
             if state.direction == "LONG":
@@ -878,7 +1002,7 @@ class RiskStateMachine:
         observed_price: float,
         action: str,
         fill_time: datetime,
-        reason: V2ReasonCode,
+        reason: V2ReasonCode | MissingPriceReason,
     ) -> dict[str, object]:
         return {
             "event_id": event_id,

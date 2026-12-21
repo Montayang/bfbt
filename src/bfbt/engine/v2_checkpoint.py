@@ -1,4 +1,4 @@
-"""Disk codec for the bounded V2 execution checkpoint."""
+"""Disk codec for the bounded Event execution checkpoint."""
 
 from __future__ import annotations
 
@@ -16,6 +16,12 @@ from bfbt.portfolio.instructions import PositionCheckpoint
 from bfbt.risk.state_machine import RiskCheckpoint
 
 CHECKPOINT_CODEC_VERSION = "a30-v2-state/v2"
+STRATEGY_CHECKPOINT_CODEC_VERSION = "strategy-v2-state/v4"
+RANK_STRATEGY_CHECKPOINT_CODEC_VERSION = "rank-strategy-v2-state/v5"
+MISSING_PRICE_CHECKPOINT_CODEC_VERSION = "a46-v2-state/v3"
+ISOLATED_CHECKPOINT_CODEC_VERSION = "event-isolated/v8"
+FUNDING_CHECKPOINT_CODEC_VERSION = "event-funding-v2-state/v6"
+RISK_ALLOCATION_CHECKPOINT_CODEC_VERSION = "risk-allocation-v2-state/v7"
 
 
 def _time(value: datetime | None) -> str | None:
@@ -47,7 +53,17 @@ def write_v2_execution_checkpoint(
     transaction.write_state_json(
         "engine",
         {
-            "checkpoint_codec_version": CHECKPOINT_CODEC_VERSION,
+            "checkpoint_codec_version": (
+                ISOLATED_CHECKPOINT_CODEC_VERSION if checkpoint.isolated_state is not None else
+                RISK_ALLOCATION_CHECKPOINT_CODEC_VERSION if checkpoint.strategy_state is not None and checkpoint.strategy_state.get("version")=="strategy-state/v3-risk" else
+                FUNDING_CHECKPOINT_CODEC_VERSION if checkpoint.funding_state is not None else
+                RANK_STRATEGY_CHECKPOINT_CODEC_VERSION if checkpoint.strategy_state is not None and checkpoint.strategy_state.get("version")=="strategy-state/v2-rank"
+                else STRATEGY_CHECKPOINT_CODEC_VERSION if checkpoint.strategy_state is not None
+                else MISSING_PRICE_CHECKPOINT_CODEC_VERSION if checkpoint.missing_price_state is not None
+                else CHECKPOINT_CODEC_VERSION),
+            **({"strategy_state": checkpoint.strategy_state} if checkpoint.strategy_state is not None else {}),
+            **({"isolated_state": checkpoint.isolated_state} if checkpoint.isolated_state is not None else {}),
+            **({"funding_state": checkpoint.funding_state} if checkpoint.funding_state is not None else {}),
             "run_id": checkpoint.run_id,
             "sequence": checkpoint.sequence,
             "previous_equity": checkpoint.previous_equity,
@@ -65,6 +81,8 @@ def write_v2_execution_checkpoint(
             "input_trade_bar_rows": checkpoint.input_trade_bar_rows,
             "input_risk_bar_rows": checkpoint.input_risk_bar_rows,
             "last_close_marks": checkpoint.last_close_marks,
+            **({"missing_price_state": checkpoint.missing_price_state}
+               if checkpoint.missing_price_state is not None else {}),
         },
     )
     transaction.write_state_json(
@@ -108,9 +126,9 @@ def _json(path: Path) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise V2WorkspaceError(f"cannot read V2 state file: {path}") from exc
+        raise V2WorkspaceError(f"cannot read Event state file: {path}") from exc
     if not isinstance(payload, dict):
-        raise V2WorkspaceError(f"V2 state file must contain an object: {path}")
+        raise V2WorkspaceError(f"Event state file must contain an object: {path}")
     return payload
 
 
@@ -118,7 +136,7 @@ def _frame(path: Path) -> pl.DataFrame:
     try:
         return pl.read_parquet(path)
     except (OSError, pl.exceptions.PolarsError) as exc:
-        raise V2WorkspaceError(f"cannot read V2 state table: {path}") from exc
+        raise V2WorkspaceError(f"cannot read Event state table: {path}") from exc
 
 
 def read_v2_execution_checkpoint(chunk_directory: Path) -> V2ExecutionCheckpoint:
@@ -128,8 +146,48 @@ def read_v2_execution_checkpoint(chunk_directory: Path) -> V2ExecutionCheckpoint
     engine = _json(state / "engine.json")
     position = _json(state / "position.json")
     risk = _json(state / "risk.json")
-    if engine.get("checkpoint_codec_version") != CHECKPOINT_CODEC_VERSION:
-        raise V2WorkspaceError("unsupported V2 checkpoint codec version")
+    if engine.get("checkpoint_codec_version") not in {CHECKPOINT_CODEC_VERSION, MISSING_PRICE_CHECKPOINT_CODEC_VERSION, STRATEGY_CHECKPOINT_CODEC_VERSION, RANK_STRATEGY_CHECKPOINT_CODEC_VERSION, FUNDING_CHECKPOINT_CODEC_VERSION, RISK_ALLOCATION_CHECKPOINT_CODEC_VERSION, ISOLATED_CHECKPOINT_CODEC_VERSION}:
+        raise V2WorkspaceError("unsupported Event checkpoint codec version")
+    isolated = engine.get("isolated_state")
+    if engine.get("checkpoint_codec_version") == ISOLATED_CHECKPOINT_CODEC_VERSION:
+        if (not isinstance(isolated, dict) or isolated.get("version") != "isolated/v1"
+                or not isinstance(isolated.get("next_open"), str)
+                or "isolated_collateral" not in pl.read_parquet_schema(state / "position_rows.parquet")):
+            raise V2WorkspaceError("invalid isolated margin checkpoint")
+    elif isolated is not None:
+        raise V2WorkspaceError("isolated state requires its versioned checkpoint codec")
+    if engine.get("checkpoint_codec_version") == FUNDING_CHECKPOINT_CODEC_VERSION or engine.get("funding_state") is not None:
+        value = engine.get("funding_state")
+        if not isinstance(value, dict) or value.get("version") != "event-funding-state/v1":
+            raise V2WorkspaceError("invalid versioned funding checkpoint state")
+        strategy = engine.get("strategy_state")
+        if strategy is not None and strategy.get("version") not in {"strategy-state/v1", "strategy-state/v2-rank", "strategy-state/v3-risk"}:
+            raise V2WorkspaceError("invalid funded strategy checkpoint")
+    if isolated is not None and engine.get("strategy_state") is not None:
+        strategy = engine["strategy_state"]
+        if not isinstance(strategy, dict) or strategy.get("version") not in {
+            "strategy-state/v1", "strategy-state/v2-rank", "strategy-state/v3-risk"
+        }:
+            raise V2WorkspaceError("invalid isolated strategy state")
+        if strategy["version"] == "strategy-state/v2-rank" and not isinstance(strategy.get("rank_state"), dict):
+            raise V2WorkspaceError("invalid isolated rank state")
+    if engine.get("checkpoint_codec_version") == RISK_ALLOCATION_CHECKPOINT_CODEC_VERSION or (
+        isolated is not None and (engine.get("strategy_state") or {}).get("version") == "strategy-state/v3-risk"
+    ):
+        value=engine.get("strategy_state")
+        if not isinstance(value,dict) or value.get("version")!="strategy-state/v3-risk" or not isinstance(value.get("pending"),dict) or len(value["pending"])>2:
+            raise V2WorkspaceError("invalid risk allocation checkpoint")
+    if engine.get("checkpoint_codec_version") == MISSING_PRICE_CHECKPOINT_CODEC_VERSION or engine.get("missing_price_state") is not None:
+        gap = engine.get("missing_price_state")
+        if not isinstance(gap, dict) or gap.get("policy_version") != "automatic-missing-price/v1":
+            raise V2WorkspaceError("invalid versioned missing-price checkpoint state")
+    if engine.get("checkpoint_codec_version") == STRATEGY_CHECKPOINT_CODEC_VERSION:
+        if not isinstance(engine.get("strategy_state"), dict) or engine["strategy_state"].get("version") != "strategy-state/v1":
+            raise V2WorkspaceError("invalid versioned strategy state")
+    if engine.get("checkpoint_codec_version") == RANK_STRATEGY_CHECKPOINT_CODEC_VERSION:
+        value=engine.get("strategy_state")
+        if not isinstance(value,dict) or value.get("version")!="strategy-state/v2-rank" or not isinstance(value.get("rank_state"),dict):
+            raise V2WorkspaceError("invalid versioned rank strategy state")
     warnings = engine.get("warnings")
     if not isinstance(warnings, list) or any(
         not isinstance(item, str) for item in warnings
@@ -198,10 +256,14 @@ def read_v2_execution_checkpoint(chunk_directory: Path) -> V2ExecutionCheckpoint
             ),
             input_trade_bar_rows=int(engine["input_trade_bar_rows"]),
             input_risk_bar_rows=int(engine["input_risk_bar_rows"]),
+            missing_price_state=engine.get("missing_price_state"),
+            strategy_state=engine.get("strategy_state"),
+            isolated_state=isolated,
+            funding_state=engine.get("funding_state"),
             last_close_marks={
                 str(symbol): float(mark)
                 for symbol, mark in last_close_marks.items()
             },
         )
     except (KeyError, TypeError, ValueError) as exc:
-        raise V2WorkspaceError("V2 checkpoint scalar values are invalid") from exc
+        raise V2WorkspaceError("Event checkpoint scalar values are invalid") from exc

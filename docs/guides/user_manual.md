@@ -6,6 +6,45 @@ This manual covers local cross-sectional factor research and formal backtesting 
 perpetual futures. Start with the [beginner tutorial](beginner_tutorial.md) if you have not yet
 produced a complete report.
 
+## Event margin mode
+
+The default simplified cross model shares equity without liquidation. For isolated execution,
+use [the Event example](../../configs/backtest_event.example.yaml). Set leverage and freeze
+maintenance and additional liquidation fee rates as scenario assumptions. Provide complete
+base-interval mark bars and their version. Each net symbol locks its own entry notional divided
+by leverage. Funding changes that balance. Unrealized gains cannot finance another contract.
+
+A transfer closes the full symbol when its balance plus unrealized PnL reaches maintenance.
+Opening gaps use the observed mark. Within a candle the engine checks the adverse extreme
+after interior payments, before boundary funding and discretionary stops. It uses the threshold
+as the transfer price on a continuous crossing. Finer bars reduce ordering ambiguity.
+Reports expose transfers, fees and uncovered losses. These assumptions exclude margin tiers,
+auto top-ups, partial liquidation, ADL and order-book execution.
+
+At a selected point, linked fills show fees (including any liquidation charge) and slippage
+in USDT. The ledger row shows fee, slippage and signed funding as shares of opening equity.
+An opening fill can be booked at the next ledger point. Never add the two rows together.
+No linked fills and unavailable historical amounts have distinct labels.
+
+## System map
+
+| Part | User-facing role |
+|---|---|
+| Data preparation | Read-only coverage plan, authorized preparation and exact snapshot/readiness |
+| Universe, factors and labels | Historical eligibility, causal inputs, availability and target-return timing |
+| Quick Research | Single-factor diagnostics without an account |
+| Optional multifactor research | Equal-weight/OLS/Ridge rolling predictions, parameters and paired OOS comparisons |
+| Portfolio rules and review | Scores to holdings; baseline → human acceptance/adjustment → frozen configuration |
+| Fast Matrix / Event | Conventional portfolio research / chronological formal account simulation |
+| Agent and governance | Reviewed intent, action-specific authority, costs and evidence; multifactor train/holdout isolation |
+| Artifacts and reports | Exact identities, immutable results, module-specific recovery and bilingual audit views |
+
+These parts are described in the [architecture overview](../design/architecture.md). Research can
+stop at diagnosis or prediction; single-factor signals can bypass regression. For the dedicated
+multifactor route, the portfolio review and freeze are checked before Matrix execution. Existing
+low-level Matrix commands still consume caller-supplied schedules. The general Agent recorded
+stage sequence has not automatically acquired multifactor modeling stages.
+
 ## 1. Scope and safety boundary
 
 BFBT is an offline research system, not a live-order application.
@@ -65,6 +104,10 @@ For later terminals, only `cd` into the repository and activate `.venv`. Generat
 under `data/backtest/` and is excluded from Git.
 
 ## 4. Shortest complete workflow
+
+For joint factor prediction, see [multifactor research](../reference/multifactor_research.md):
+equal-weight/OLS/Ridge walk-forward comparisons, followed optionally by human-reviewed portfolio
+rules and an explicit Fast Matrix hand-off.
 
 After following the beginner tutorial, the local layout is:
 
@@ -413,6 +456,11 @@ Fast Matrix is the research backend for conventional portfolio paths, not a repl
 formal Event Engine run. It requires versioned market Parquet, a normalized `TargetSchedule`, exact
 rebalance times, a parent signal-snapshot hash, and a research configuration:
 
+Target construction is a separate rule operation. For multifactor signals, use the
+[reviewed portfolio hand-off](../reference/multifactor_research.md#human-reviewed-portfolio-hand-off)
+to select/adjust rules, freeze them and preserve source models. The lower-level command below
+accepts an already constructed schedule; it does not create a modeling study or human review record.
+
 ```bash
 bfbt research matrix-run targets.parquet bars.parquet \
   --rebalance-times rebalance_times.json \
@@ -545,3 +593,12 @@ bfbt --help
 bfbt data --help
 bfbt run --help
 ```
+
+## Missing-price recovery
+
+[Missing-price recovery](../reference/missing_price_policy.md)
+
+
+New Matrix research may explicitly freeze the [local-gap policy](../reference/fast_matrix_missing_price.md).
+Existing multifactor evidence can be verified and rendered into new offline reports with
+`bfbt research multifactor report-rebuild`, without retraining; see [usage](../reference/multifactor_research.md).

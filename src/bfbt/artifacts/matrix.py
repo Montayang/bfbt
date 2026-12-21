@@ -51,6 +51,7 @@ class MatrixResearchManifest(StrictModel):
     research_context: dict[str, object] = Field(default_factory=dict)
     tables: dict[str, MatrixPart]
     files: dict[str, MatrixPart]
+    partitioned_tables: dict[str,MatrixPart] | None = Field(default=None,exclude_if=lambda value:value is None)
 
     @field_validator("created_at")
     @classmethod
@@ -87,7 +88,9 @@ class MatrixResearchStore:
 
     def verify(self, directory: Path, manifest: MatrixResearchManifest) -> None:
         root = directory.resolve()
-        for part in (*manifest.tables.values(), *manifest.files.values()):
+        if manifest.manifest_version not in {'matrix-research-run/v1','matrix-research-run/v2'}:raise MatrixArtifactError('unknown Matrix manifest version')
+        if manifest.manifest_version=='matrix-research-run/v2' and set(manifest.partitioned_tables or {})!={'returns','rebalance_summary','missing_price_audit'}:raise MatrixArtifactError('v2 run is missing required partitioned tables')
+        for part in (*manifest.tables.values(), *manifest.files.values(), *(manifest.partitioned_tables or {}).values()):
             path = (root / part.path).resolve()
             try:
                 path.relative_to(root)
@@ -95,12 +98,22 @@ class MatrixResearchStore:
                 raise MatrixArtifactError("matrix table escapes run root") from exc
             if not path.is_file() or path.stat().st_size != part.byte_size or sha256_file(path) != part.sha256:
                 raise MatrixArtifactError(f"matrix table is missing or tampered: {part.path}")
+        if manifest.partitioned_tables is not None:
+            if manifest.manifest_version!='matrix-research-run/v2':raise MatrixArtifactError('unexpected partitioned table contract')
+            from bfbt.artifacts.matrix_storage import verify_table
+            for part in manifest.partitioned_tables.values():verify_table(root,part.path)
 
     def publish(
         self, result: MatrixResult, schedule: TargetSchedule,
         *, resolved_config: dict[str, object], market_identity: str,
         research_context: dict[str, object] | None = None,
     ) -> MatrixResearchManifest:
+        from bfbt.engine.fast_matrix.partitioned import PartitionedTable
+        if isinstance(result.returns,PartitionedTable):
+            from bfbt.artifacts.matrix_storage import publish_partitioned
+            return publish_partitioned(self,result,schedule,resolved_config=resolved_config,market_identity=market_identity,research_context=research_context)
+        if result.missing_price_summary and result.missing_price_summary.get("technical_status") != "succeeded":
+            raise MatrixArtifactError("incomplete Matrix execution cannot be published")
         existing = self.load(result.run_id)
         config_hash = content_sha256(resolved_config)
         if existing is not None:
@@ -115,6 +128,8 @@ class MatrixResearchStore:
                 "rebalance_summary": result.rebalance_summary,
                 "target_schedule": schedule.frame,
             }
+            if result.gap_audit is not None:
+                tables["missing_price_audit"] = result.gap_audit
             parts: dict[str, MatrixPart] = {}
             for name, frame in tables.items():
                 path = staging / "tables" / f"{name}.parquet"
@@ -136,6 +151,7 @@ class MatrixResearchStore:
                 resolved_config=resolved_config,
                 market_identity=market_identity,
                 research_context=research_context,
+                report_root=staging,
             )
             metrics_path = staging / "metrics.json"
             metrics_path.write_text(
@@ -155,6 +171,28 @@ class MatrixResearchStore:
                     path=path.relative_to(staging).as_posix(), row_count=0,
                     byte_size=path.stat().st_size, sha256=sha256_file(path),
                 )
+            # Complete interactive record pages are immutable report evidence too.
+            for path in sorted(staging.rglob("*")):
+                if path.is_file() and path.parent != staging and "tables" not in path.relative_to(staging).parts:
+                    key = path.relative_to(staging).as_posix()
+                    files[key] = MatrixPart(path=key, row_count=0,
+                                            byte_size=path.stat().st_size, sha256=sha256_file(path))
+            if result.missing_price_summary is not None:
+                for name, payload in (("missing_price", dict(result.missing_price_summary)),
+                                      ("checkpoint", result.checkpoint.__dict__),
+                                      ("environment", result.diagnostics["execution_environment"])):
+                    path = staging/f"{name}.json"
+                    path.write_text(json.dumps(payload, sort_keys=True, indent=2)+"\n")
+                    files[name] = MatrixPart(path=path.name,row_count=0,byte_size=path.stat().st_size,sha256=sha256_file(path))
+            if "checkpoint" not in files:
+                path = staging / "checkpoint.json"
+                path.write_text(json.dumps(result.checkpoint.__dict__, sort_keys=True, indent=2) + "\n")
+                files["checkpoint"] = MatrixPart(path=path.name, row_count=0,
+                                                byte_size=path.stat().st_size, sha256=sha256_file(path))
+            path = staging / "warnings.json"
+            path.write_text(json.dumps(result.warnings, sort_keys=True) + "\n")
+            files["warnings"] = MatrixPart(path=path.name, row_count=0, byte_size=path.stat().st_size,
+                                          sha256=sha256_file(path))
             manifest = MatrixResearchManifest(
                 run_id=result.run_id,
                 created_at=datetime.now(timezone.utc),

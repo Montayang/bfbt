@@ -3,21 +3,29 @@
 [简体中文](README.zh-CN.md)
 
 This is a self-guided tour for someone exploring BFBT from a fresh checkout. It is not a
-presentation script. The main experience is the set of reports produced by BFBT's three research
-layers: each layer answers a different question and preserves a different level of evidence.
+presentation script. Start with the published reports, then follow the wider workflow: data
+preparation, factor inputs, optional multifactor predictions, reviewed portfolio rules, Matrix
+research and Event formal simulation. Each output answers a different question.
 
 > BFBT uses public historical market data only. It does not connect to an exchange account or
 > place live orders. Backtest results are not investment advice or a promise of future returns.
 
-## The three reports
+## Published report examples
 
-| Layer | Main report | Question it answers |
+| Component | Example report | Question it answers |
 |---|---|---|
 | Quick Research | [Open the real report](https://montayang.github.io/bfbt/reports/quick-research.en.html) | Does a factor's cross-sectional ranking contain useful information? |
 | Fast Matrix | [Open the real report](https://montayang.github.io/bfbt/reports/fast-matrix.en.html) | How does a selected portfolio path behave after turnover, fees, slippage, funding, and valuation? |
 | Event Engine | [Open the real report](https://montayang.github.io/bfbt/reports/event-engine.en.html) | What happened to the account, positions, fills, margin, and risk events through time? |
 
-![The three BFBT report layers](../docs/assets/three-layer-reports.svg)
+![Published Quick Research, Fast Matrix and Event report previews](../docs/assets/three-layer-reports.svg)
+
+These historical examples cover three output types, not the full architecture. A local
+[multifactor study](../docs/reference/multifactor_research.md) adds rolling coefficients, predictions,
+model comparisons and an independent report. Its portfolio hand-off records baseline rules → human
+acceptance/adjustment → frozen configuration before using the existing target builder and Matrix.
+There is no hosted multifactor example linked here. See the
+[component overview](../docs/design/architecture.md) for data, control and audit facilities.
 
 ### 1. Quick Research
 
@@ -37,8 +45,11 @@ Look for:
 
 ### 2. Fast Matrix
 
-Send only retained candidates into portfolio research. Fast Matrix adds target positions,
-rebalancing, fees, slippage, funding, mark-price valuation, exposure, and equity. Its searchable
+Newly generated reports share Event curve interaction, rebalance navigation and tabs.
+Hosted examples remain historical; use [saved-result rebuild](../docs/reference/matrix_reports.md) for new views.
+
+Send retained signals into portfolio research. Portfolio rules create the targets; Fast Matrix
+evaluates those targets with rebalancing, fees, slippage, funding, mark-price valuation, exposure and equity. Its searchable
 index compares research runs; each detail page explains one exact configuration.
 
 These remain research results. The user decides which candidates deserve a formal backtest.
@@ -53,8 +64,8 @@ state such as trailing exits, risk priority, rolling margin, or interrupted-run 
 report connects headline performance to the exact fills, position changes, risk events, settings,
 data version, and source fingerprint.
 
-The hosted example is the immutable May run `a17-6a0058b81f8c4f8181917dfb`, rendered as a separate
-English document with 1,655 interactive curve points and 668 audit snapshots.
+The checked-in hosted example identifies immutable May run `a17-ca0c6d168e37c07b06239452`.
+Its independent English report links the curve to the complete fill, position and risk evidence.
 
 ## A practical exploration path
 
@@ -65,14 +76,18 @@ English document with 1,655 interactive curve points and 668 audit snapshots.
    evidence.
 4. Use the [user manual](../docs/guides/user_manual.md#13-fast-matrix-portfolio-research) to explore Quick
    Research and Fast Matrix on versioned local data.
-5. Compare the three reports by the question each one answers; do not compare them as if they were
-   interchangeable backtest engines.
+5. For joint signals, use [multifactor research](../docs/reference/multifactor_research.md), inspect
+   OOS prediction evidence, then review/freeze the portfolio rules before authorizing Matrix.
+6. Compare outputs by their question: prediction ability, portfolio economics and formal execution
+   are separate evidence. The general Agent recorded route does not yet insert multifactor stages.
 
 Useful discovery commands:
 
 ```bash
 bfbt research list-factors
 bfbt research preview --help
+bfbt data plan --help
+bfbt research multifactor --help
 bfbt research matrix-run --help
 bfbt research study-report --help
 bfbt run --help
@@ -103,4 +118,4 @@ bfbt showcase prepare \
 ```
 
 The generated page belongs under `data/backtest/showcases/`. It is a case-study view of existing
-evidence, not a replacement for the three primary report layers.
+evidence. It does not generate new predictions or replace the full research workflow.
