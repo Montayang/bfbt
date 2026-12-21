@@ -75,6 +75,7 @@ class ParquetDataStore:
         interval: str | None,
         columns: tuple[str, ...] | None,
         symbols: tuple[str, ...] | None,
+        inclusive_end: bool = False,
     ) -> pl.LazyFrame:
         start, end = _range(start, end)
         definition = get_schema_definition(dataset_name, "v1")
@@ -92,7 +93,7 @@ class ParquetDataStore:
             and item.min_time is not None
             and item.max_time is not None
             and item.max_time >= start
-            and item.min_time < end
+            and (item.min_time <= end if inclusive_end else item.min_time < end)
         )
         frame = pl.scan_parquet(
             self._paths(selected),
@@ -100,7 +101,7 @@ class ParquetDataStore:
             glob=False,
         ).filter(
             (pl.col(time_column) >= pl.lit(start))
-            & (pl.col(time_column) < pl.lit(end))
+            & ((pl.col(time_column) <= pl.lit(end)) if inclusive_end else (pl.col(time_column) < pl.lit(end)))
         )
         if interval is not None:
             frame = frame.filter(pl.col("interval") == interval)
@@ -163,6 +164,7 @@ class ParquetDataStore:
         end: datetime,
         columns: tuple[str, ...] | None = None,
         symbols: tuple[str, ...] | None = None,
+        inclusive_end: bool = False,
     ) -> pl.LazyFrame:
         return self._scan(
             dataset_name="funding",
@@ -173,6 +175,7 @@ class ParquetDataStore:
             interval=None,
             columns=columns,
             symbols=symbols,
+            inclusive_end=inclusive_end,
         )
 
     def scan_contracts(

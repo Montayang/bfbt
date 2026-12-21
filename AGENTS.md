@@ -21,17 +21,21 @@ take precedence. Keep this file concise because Codex loads it at the start of e
   authorization from the current user task. Historical permission does not carry forward.
 - Read-only inspection and static checks are allowed when relevant. Do not silently turn a
   usage request into engine development or a diagnostic request into a fix.
+- An explicit bounded research delegation covers its necessary preparation, plan binding,
+  execution and reporting; do not ask again per internal command or candidate. Preserve material
+  cost/scope decisions, human selection and explicit authority before opening sealed confirmation.
 - Data, catalogs, checkpoints, workspaces, immutable runs, and generated reports belong
   under `data/backtest/` and must remain untracked.
 
 ## Architecture contracts
 
-- Preserve the workflow: quick factor research -> Fast Matrix research -> Event formal run.
-- V1 is compatibility-only. New conventional portfolio research uses Fast Matrix; strategies
-  with path-dependent state, risk exits, or event arbitration use Event/V2.
+- Preserve legacy Quick -> Matrix -> Event routes. New signal strategy research uses optional fixed
+  Matrix prediction baselines -> reviewed rules/allocation -> Event trials -> independent Event confirmation.
+- V1 is compatibility-only. Fixed conventional prediction benchmarks use Fast Matrix; concrete
+  strategy and parameter experiments, risk exits and event arbitration use Event.
 - Preserve point-in-time data semantics, next-bar execution timing, explicit costs, immutable
   artifacts, deterministic reports, and exact run/config/data identities.
-- Event/V2 chunked execution must retain bounded memory, warmup, checkpoint, recovery, and
+- Event chunked execution must retain bounded memory, warmup, checkpoint, recovery, and
   continuous-versus-resumed economic equivalence. Do not replace it with an unbounded collect.
 - Curve reports may downsample display points, but must retain every trade, position-change
   timestamp, and risk event in their audit navigation.

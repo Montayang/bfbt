@@ -1,4 +1,4 @@
-"""Atomic publication of A17 V2 audit tables and interactive reports."""
+"""Atomic publication of A17 Event audit tables and interactive reports."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ V2_ARTIFACT_CODE_VERSION = "a21-artifacts-v2-streaming"
 
 @dataclass(frozen=True)
 class V2AuditArtifacts:
-    """Formal V2 audit facts produced before immutable run publication."""
+    """Formal Event audit facts produced before immutable run publication."""
 
     rankings: pl.DataFrame | pl.LazyFrame
     position_instructions: pl.DataFrame | pl.LazyFrame
@@ -48,6 +48,9 @@ class V2AuditArtifacts:
     linked_trades: pl.DataFrame | pl.LazyFrame
     audit_result_hash: str
     arbitration_trace: pl.DataFrame | pl.LazyFrame | None = None
+    missing_price_events: pl.DataFrame | pl.LazyFrame | None = None
+    strategy_events: pl.DataFrame | pl.LazyFrame | None = None
+    funding_events: pl.DataFrame | pl.LazyFrame | None = None
 
 
 def final_v2_run_id(
@@ -90,11 +93,11 @@ def _polars_dtype(value: pa.DataType) -> pl.DataType:
         return pl.Int32
     if pa.types.is_timestamp(value):
         return pl.Datetime(value.unit, value.tz)
-    raise ArtifactStoreError(f"unsupported V2 artifact Arrow type: {value}")
+    raise ArtifactStoreError(f"unsupported Event artifact Arrow type: {value}")
 
 
 class V2RunArtifactStore(RunArtifactStore):
-    """Publish a complete V2 run without changing the V1 store contract."""
+    """Publish a complete Event run without changing the V1 store contract."""
 
     @staticmethod
     def _normalize_artifact(
@@ -118,6 +121,11 @@ class V2RunArtifactStore(RunArtifactStore):
             if field.name == "run_id":
                 expression = pl.lit(run_id)
             expressions.append(expression.cast(_polars_dtype(field.type)).alias(field.name))
+        if dataset == "risk_events" and "liquidation_phase" in names:
+            from bfbt.engine.isolated import DETAIL_SCHEMA
+
+            expressions.extend(pl.col(key).cast(dtype) for key, dtype in DETAIL_SCHEMA.items()
+                               if key != "event_id")
         normalized = frame.select(expressions)
         required = [field.name for field in definition.schema if not field.nullable]
         if required:
@@ -151,7 +159,7 @@ class V2RunArtifactStore(RunArtifactStore):
             )
 
     @staticmethod
-    def _artifact_references() -> tuple[
+    def _artifact_references(*, include_extensions: bool = False) -> tuple[
         ArtifactSchemaVersionReference, ...
     ]:
         return tuple(
@@ -160,7 +168,7 @@ class V2RunArtifactStore(RunArtifactStore):
                 schema_version=item.version,
                 schema_fingerprint=item.fingerprint,
             )
-            for item in list_artifact_schema_definitions()
+            for item in list_artifact_schema_definitions(include_extensions=include_extensions)
         )
 
     def _existing_v2(
@@ -207,11 +215,11 @@ class V2RunArtifactStore(RunArtifactStore):
         universe: pl.LazyFrame | None = None,
         max_audit_rows: int | None = None,
     ) -> PublishedRun:
-        """Publish all core and V2 audit facts through one atomic rename."""
+        """Publish all core and Event audit facts through one atomic rename."""
 
         backtest = getattr(resolved_config, "backtest", None)
         if getattr(backtest, "config_version", None) != "v2":
-            raise ArtifactStoreError("publish_success_v2 requires config_version=v2")
+            raise ArtifactStoreError("publish_success_v2 requires an Event configuration")
         if (
             len(audit.audit_result_hash) != 64
             or any(value not in "0123456789abcdef" for value in audit.audit_result_hash)
@@ -237,6 +245,8 @@ class V2RunArtifactStore(RunArtifactStore):
         if existing is not None:
             return existing
 
+        if result.diagnostics and "funding" in result.diagnostics and audit.funding_events is None:
+            raise ArtifactStoreError("per-contract funded results require their exact funding audit")
         normalized = {
             name: self._normalize_artifact(value, dataset=name, run_id=run_id)
             for name, value in {
@@ -245,16 +255,24 @@ class V2RunArtifactStore(RunArtifactStore):
                 "risk_events": audit.risk_events,
             }.items()
         }
+        if audit.missing_price_events is not None:
+            normalized["missing_price_events"] = self._normalize_artifact(audit.missing_price_events, dataset="missing_price_events", run_id=run_id)
         row_counts = {
             name: int(
                 frame.select(pl.len()).collect(engine="streaming").item()
             )
             for name, frame in normalized.items()
         }
+        if audit.strategy_events is not None:
+            events = audit.strategy_events.lazy() if isinstance(audit.strategy_events, pl.DataFrame) else audit.strategy_events
+            row_counts["strategy_events"] = int(events.select(pl.len()).collect(engine="streaming").item())
+        if audit.funding_events is not None:
+            events = audit.funding_events.lazy() if isinstance(audit.funding_events, pl.DataFrame) else audit.funding_events
+            row_counts["funding_events"] = int(events.select(pl.len()).collect(engine="streaming").item())
         total_rows = sum(row_counts.values())
         if max_audit_rows is not None and total_rows > max_audit_rows:
             raise ArtifactStoreError(
-                f"V2 audit rows {total_rows} exceed max_audit_rows={max_audit_rows}"
+                f"Event audit rows {total_rows} exceed max_audit_rows={max_audit_rows}"
             )
         trade_names = set(
             (
@@ -332,6 +350,12 @@ class V2RunArtifactStore(RunArtifactStore):
                 self._validate_primary_key(
                     stage / relative, dataset=name
                 )
+            if audit.strategy_events is not None:
+                from bfbt.engine.v2 import STRATEGY_EVENT_SCHEMA
+                events = audit.strategy_events.lazy() if isinstance(audit.strategy_events, pl.DataFrame) else audit.strategy_events
+                events = events.select(list(STRATEGY_EVENT_SCHEMA)).cast(STRATEGY_EVENT_SCHEMA)
+                self._write_table(stage, "tables/strategy_events.parquet", events, run_id=None, sort_by=("timestamp", "symbol", "action"))
+                row_counts["strategy_events"] = int(events.select(pl.len()).collect(engine="streaming").item())
             if audit.arbitration_trace is not None:
                 trace = audit.arbitration_trace
                 self._write_table(
@@ -342,6 +366,17 @@ class V2RunArtifactStore(RunArtifactStore):
                     sort_by=("fill_time", "symbol", "priority", "instruction_id"),
                 )
 
+            if audit.funding_events is not None:
+                from bfbt.engine.event_funding import FUNDING_EVENT_SCHEMA
+                events = audit.funding_events.lazy() if isinstance(audit.funding_events, pl.DataFrame) else audit.funding_events
+                self._write_table(stage, "tables/funding_events.parquet", events.select(list(FUNDING_EVENT_SCHEMA)).cast(FUNDING_EVENT_SCHEMA),
+                                  run_id=None, sort_by=("timestamp", "symbol"))
+                if result.diagnostics and "funding" in result.diagnostics:
+                    self._write_json(stage / "funding.json", result.diagnostics["funding"])
+
+            if audit.missing_price_events is not None:
+                if result.diagnostics and "missing_price" in result.diagnostics:
+                    self._write_json(stage / "missing_price.json", result.diagnostics["missing_price"])
             metrics: RunMetrics = compute_run_metrics(
                 pl.scan_parquet(
                     stage / "tables/returns.parquet",
@@ -414,7 +449,7 @@ class V2RunArtifactStore(RunArtifactStore):
                 artifact_hashes=artifacts,
                 warnings_count=len(result.warnings),
                 event_contract_fingerprint=event_contract_fingerprint(),
-                artifact_schema_versions=self._artifact_references(),
+                artifact_schema_versions=self._artifact_references(include_extensions=audit.missing_price_events is not None),
             )
             final, registration = self._publish_directory(stage, manifest)
             return PublishedRun(

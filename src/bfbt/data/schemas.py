@@ -315,23 +315,46 @@ _ARTIFACT_REGISTRY = {
 }
 
 
+# Opt-in schema family: historical v1 artifact sets and fingerprints remain frozen.
+_MISSING_PRICE_FIELDS = [
+    ("audit_id", pa.string()), ("phase", pa.string()),
+    ("timestamp", UTC_MILLISECONDS), ("symbol", pa.string()), ("kind", pa.string()),
+    ("source", pa.string()), ("price_time", UTC_MILLISECONDS), ("price", pa.float64()),
+    ("stale_seconds", pa.float64()), ("exposure", pa.float64()), ("equity_fraction", pa.float64()),
+    ("event_id", pa.string()), ("trigger_time", UTC_MILLISECONDS),
+    ("planned_fill_time", UTC_MILLISECONDS), ("actual_fill_time", UTC_MILLISECONDS),
+    ("delay_seconds", pa.float64()), ("reason", pa.string()), ("run_id", pa.string()),
+]
+MISSING_PRICE_EVENTS_V1 = _schema(
+    "missing_price_events", "v1",
+    [_field(name, dtype, nullable=name not in {"audit_id", "timestamp", "symbol", "kind", "run_id"},
+            description=name) for name, dtype in _MISSING_PRICE_FIELDS],
+    primary_key=("audit_id",), sort_key=("timestamp", "symbol", "kind", "audit_id"),
+    description="automatic-missing-price/v1 valuation, execution and terminal evidence",
+)
+_EXTENSION_ARTIFACT_REGISTRY = {
+    ("missing_price_events", "v1"): _definition("missing_price_events", "v1", MISSING_PRICE_EVENTS_V1),
+}
+
+
 def list_schema_definitions() -> tuple[SchemaDefinition, ...]:
     """Return V1 market-data schemas; retained as the compatibility registry."""
 
     return tuple(_REGISTRY[key] for key in sorted(_REGISTRY))
 
 
-def list_artifact_schema_definitions() -> tuple[SchemaDefinition, ...]:
+def list_artifact_schema_definitions(*, include_extensions: bool = False) -> tuple[SchemaDefinition, ...]:
     """Return formal run-artifact schemas sorted by table and version."""
 
-    return tuple(_ARTIFACT_REGISTRY[key] for key in sorted(_ARTIFACT_REGISTRY))
+    registry = {**_ARTIFACT_REGISTRY, **(_EXTENSION_ARTIFACT_REGISTRY if include_extensions else {})}
+    return tuple(registry[key] for key in sorted(registry))
 
 
 def get_schema_definition(dataset: str, version: str) -> SchemaDefinition:
     """Resolve one exact schema; floating versions are never accepted."""
 
     try:
-        return {**_REGISTRY, **_ARTIFACT_REGISTRY}[(dataset, version)]
+        return {**_REGISTRY, **_ARTIFACT_REGISTRY, **_EXTENSION_ARTIFACT_REGISTRY}[(dataset, version)]
     except KeyError as exc:
         available = ", ".join(
             f"{name}/{item_version}"

@@ -10,10 +10,7 @@ from typing import Any
 import polars as pl
 
 from bfbt.artifacts.matrix import MatrixResearchStore
-from bfbt.engine.fast_matrix.result import MatrixCheckpoint, MatrixResult
-from bfbt.engine.fast_matrix.target_schedule import TargetSchedule
 from bfbt.reports.locales import variant_path, write_html_variants
-from bfbt.reports.matrix import render_matrix_research_report
 
 
 class ResearchStudyReportError(RuntimeError):
@@ -28,18 +25,24 @@ def _number(value: object, digits: int = 3) -> str:
     return f"{float(value):,.{digits}f}"
 
 
-def _page(title: str, eyebrow: str, body: str, *, script: str = "") -> str:
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+def _page(title: str, eyebrow: str, body: str, *, script: str = "", language: str = "zh-CN") -> str:
+    return f"""<!doctype html><html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
 <style>
 :root{{--ink:#10231f;--muted:#61736f;--line:#d9e5df;--panel:#f5f9f7;--accent:#07836f}}
 *{{box-sizing:border-box}}body{{margin:0;background:#f2f6f4;color:var(--ink);font:14px/1.5 system-ui,sans-serif}}
 main{{max-width:1500px;margin:22px auto;padding:0 18px}}header,.panel{{background:white;border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}}
 h1{{margin:3px 0 6px;font-size:25px}}h2{{font-size:17px}}.eyebrow{{color:var(--accent);font-size:12px;font-weight:800;letter-spacing:.12em}}.muted{{color:var(--muted)}}
-.toolbar{{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}}input,select{{min-height:38px;border:1px solid var(--line);border-radius:8px;background:white;padding:7px 10px;color:var(--ink)}}input{{flex:1;min-width:260px}}
+.toolbar{{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}}input,select{{min-height:38px;border:1px solid var(--line);border-radius:8px;background:white;padding:7px 10px;color:var(--ink)}}input{{flex:1;min-width:min(260px,100%)}}
+main{{overflow-wrap:anywhere}}.toolbar>*{{max-width:100%}}.toolbar label{{display:flex;align-items:center;gap:6px}}
+.toolbar select{{min-width:0;max-width:100%;flex:1}}
+.toolbar button{{color:var(--accent);border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:7px 10px;cursor:pointer}}
+.toolbar button:disabled{{opacity:.55;cursor:default}}
 .table-wrap{{overflow:auto;max-height:72vh;border:1px solid var(--line);border-radius:10px}}table{{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap}}th,td{{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:middle}}th{{position:sticky;top:0;background:#edf5f1;cursor:pointer;z-index:1}}th[data-type='number'],td.num{{text-align:right;font-variant-numeric:tabular-nums}}tbody tr:nth-child(even){{background:#f8fbfa}}tbody tr:hover{{background:#eaf7f2}}td.key{{width:390px;max-width:390px;overflow:hidden;text-overflow:ellipsis}}code{{font-size:12px}}a{{color:var(--accent);font-weight:650;text-decoration:none}}a:hover{{text-decoration:underline}}.legend{{background:var(--panel);border-left:3px solid var(--accent);padding:9px 12px;margin:10px 0;color:var(--muted)}}
 .cards{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}.nav-card{{display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;color:var(--ink)}}.nav-card strong{{font-size:17px;display:block}}.nav-card span{{color:var(--muted)}}
 @media(max-width:850px){{.cards{{grid-template-columns:1fr}}}}
+@media(max-width:540px){{main{{padding:0 10px;margin-top:12px}}header,.panel{{padding:14px}}
+.toolbar input{{flex-basis:100%}}.toolbar label{{flex:1 1 135px}}.toolbar{{align-items:center}}}}
 </style></head><body><main><header><div class="eyebrow">{html.escape(eyebrow)}</div><h1>{html.escape(title)}</h1></header>{body}</main>{script}</body></html>\n"""
 
 
@@ -87,46 +90,8 @@ def _load_summary(study_root: Path) -> dict[str, Any]:
 
 
 def _quick_report(summary: dict[str, Any]) -> str:
-    study_id = str(summary["study_id"])
-    rows: list[str] = []
-    periods: set[str] = set()
-    factors: set[str] = set()
-    horizons: set[str] = set()
-    for period, month in sorted(summary["months"].items()):
-        periods.add(period)
-        for factor, values in sorted(month["factors"].items()):
-            factors.add(factor)
-            for horizon, metrics in sorted(values["quick_research"].items()):
-                horizons.add(horizon)
-                key = f"{study_id}|{period}|{factor}|{horizon}"
-                search = " ".join((key, study_id, period, factor, horizon)).lower()
-                cells = "".join((
-                    _key_cell(key), _cell(period), _cell(factor), _cell(horizon),
-                    _cell(metrics["mean_rank_ic_direction_adjusted"], numeric=True, display=_number(metrics["mean_rank_ic_direction_adjusted"], 4)),
-                    _cell(metrics["expected_direction_quantile_spread"], numeric=True, display=_pct(metrics["expected_direction_quantile_spread"])),
-                    _cell(metrics["factor_coverage"], numeric=True, display=_pct(metrics["factor_coverage"])),
-                    _cell(metrics["mean_rank_turnover"], numeric=True, display=_pct(metrics["mean_rank_turnover"])),
-                    _cell(metrics["rank_ic_expected_sign_fraction"], numeric=True, display=_pct(metrics["rank_ic_expected_sign_fraction"])),
-                ))
-                rows.append(f"<tr data-search='{html.escape(search)}' data-period='{html.escape(period)}' data-factor='{html.escape(factor)}' data-horizon='{html.escape(horizon)}'>{cells}</tr>")
-    toolbar = (
-        "<div class='toolbar'><input id='q' placeholder='搜索索引键、月份、因子或周期…'>"
-        + _select("period", periods, "月份")
-        + _select("factor", factors, "因子")
-        + _select("horizon", horizons, "预测周期")
-        + "</div>"
-    )
-    headers = (
-        "<th>索引键</th><th>月份</th><th>因子</th><th>周期</th>"
-        "<th data-type='number' title='原始 Rank IC 乘以策略方向；正数表示当前多空方向有效'>策略方向 Rank IC</th>"
-        "<th data-type='number' title='按策略多空方向计算的首尾分位组合收益差'>策略多空分位差</th>"
-        "<th data-type='number'>覆盖率</th><th data-type='number'>Rank 换手</th>"
-        "<th data-type='number' title='各时点策略方向 Rank IC 大于零的比例'>策略方向为正比例</th>"
-    )
-    body = f"""<section class="panel"><p>这里只判断因子排序是否具有预测信息，不模拟账户、不扣交易成本。点击表头排序；索引键可精确定位某个结果。</p>
-<div class="legend"><strong>策略方向 Rank IC</strong> = 原始 Rank IC × 策略方向。正数表示按当前规则做多/做空的方向有效；负数表示未来收益排序更支持反向交易。例如 LOWVOL24 做多低波动端，因此会把原始负相关统一转换为策略方向的正值。</div>{toolbar}
-<div class="table-wrap"><table id="results"><thead><tr>{headers}</tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>"""
-    return _page("快速研究层 / Quick Research", "FACTOR SCREENING", body, script=_filter_script(("period", "factor", "horizon")))
+    from bfbt.reports.quick import render_quick_report
+    return render_quick_report(summary,language="zh-CN")
 
 
 def _matrix_report(summary: dict[str, Any]) -> str:
@@ -190,29 +155,6 @@ def _rebuild_run_reports(
                 if manifest is None:
                     raise ResearchStudyReportError(f"missing Fast Matrix run: {run_id}")
                 root = store.directory(run_id)
-                returns = pl.read_parquet(root / manifest.tables["returns"].path)
-                rebalances = pl.read_parquet(root / manifest.tables["rebalance_summary"].path)
-                targets = pl.read_parquet(root / manifest.tables["target_schedule"].path)
-                config = json.loads((root / manifest.files["resolved_config"].path).read_text())
-                times = tuple(sorted(set(targets["fill_time"].to_list())))
-                schedule = TargetSchedule(
-                    frame=targets,
-                    rebalance_times=times,
-                    schedule_id=manifest.target_schedule_id,
-                    parent_manifest_sha256=manifest.target_parent_sha256,
-                )
-                terminal = float(returns[-1, "equity"]) if returns.height else float(config["capital"]["initial_equity"])
-                checkpoint = MatrixCheckpoint(
-                    identity_sha256=manifest.result_hash,
-                    symbols=(), quantities=(), average_entry_prices=(), last_close_prices=(),
-                    cash=terminal, previous_equity=terminal, peak_equity=terminal,
-                    sequence=returns.height, processed_bars=0,
-                )
-                result = MatrixResult(
-                    run_id=run_id, result_hash=manifest.result_hash, returns=returns,
-                    rebalance_summary=rebalances, checkpoint=checkpoint, warnings=(),
-                    diagnostics={"backend_decision": manifest.backend_decision},
-                )
                 context = {
                     "index_key": f"{summary['study_id']}|{period}|{factor}|{cost}|{run_id}",
                     "study_id": summary["study_id"], "period": period,
@@ -223,120 +165,84 @@ def _rebuild_run_reports(
                     "factor_direction": definition["direction"],
                     "portfolio": summary.get("policy", {}).get("portfolio", "—"),
                 }
-                _, page = render_matrix_research_report(
-                    result, schedule, resolved_config=config,
-                    market_identity=manifest.market_identity, research_context=context,
-                )
+                from bfbt.application.matrix_reports import rebuild_matrix_report
+                rebuilt = destination / run_id
+                rebuild_matrix_report(root, rebuilt, allow_write=True, research_context=context,
+                                      _owned_root=study_root)
+                # Preserve the old flat child link as a local redirect to its paged workspace.
+                label = html.escape(str(definition["description"]))
+                target = f"{run_id}/report"
+                page = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>{label}</title></head><body><p>{label}</p>
+<a href="{target}.html">打开报告 / Open Report</a><script>
+window.location.replace("{target}." + document.documentElement.lang + ".html");
+</script></body></html>'''
                 write_html_variants(destination / f"{run_id}.html", page)
 
 
 def render_factor_study_reports(
-    study_root: Path, *, matrix_runs_root: Path
+    study_root: Path, *, matrix_runs_root: Path, output_root: Path | None = None,
 ) -> dict[str, Path]:
-    """Render independent quick/matrix indexes plus a navigation-only landing page."""
-    root = study_root.resolve()
-    summary = _load_summary(root)
-    quick = root / "quick_research.html"
-    matrix = root / "fast_matrix.html"
-    landing = root / "report.html"
-    write_html_variants(quick, _quick_report(summary))
-    write_html_variants(matrix, _matrix_report(summary))
-    _rebuild_run_reports(summary, root, matrix_runs_root.resolve())
-    body = """<section class="panel"><p>快速筛选与组合模拟已经拆分。先在快速研究索引中筛选因子，只把保留候选送入 Fast Matrix；本页不再混放两阶段明细。</p>
-<div class="cards"><a class="nav-card" href="quick_research.html"><strong>快速研究层</strong><span>Rank IC、分位差、覆盖率和 Rank 换手</span></a>
+    """Rebuild into a NEW derived collection; never mutate a saved study/run."""
+    import os,shutil,tempfile
+    from bfbt.application.quick_reports import publish_quick_reports
+    from bfbt.artifacts.multifactor import inventory,verify_inventory,write_json
+    from bfbt.data.hashing import content_sha256,sha256_file
+    root=study_root.resolve();summary_path=root/"summary.json"
+    if summary_path.stat().st_size>64*1024**2:
+        raise ResearchStudyReportError("STUDY_SUMMARY_BYTE_BUDGET")
+    payload=json.loads(summary_path.read_text())
+    output=(output_root or root.parent/"reports").resolve()
+    if (root/"manifest.json").exists() and output.is_relative_to(root):
+        raise ResearchStudyReportError("REPORT_OUTPUT_IN_IMMUTABLE_SOURCE")
+    if not isinstance(payload.get("months"),dict):
+        published=publish_quick_reports(root,output,allow_write=True)
+        path=Path(published["report"])
+        return {"landing":path,"quick_research":path,"quick_research_en":variant_path(path,"en"),"quick_research_zh_cn":variant_path(path,"zh-CN")}
+    summary=_load_summary(root)
+    run_ids=sorted({str(m["run_id"]) for month in summary["months"].values() for factor in month["factors"].values() for m in factor.get("fast_matrix",{}).values()})
+    runs=matrix_runs_root.resolve()
+    if run_ids and not runs.is_dir():raise ResearchStudyReportError("MATRIX_SOURCE_ROOT_MISSING")
+    matrix_hashes={rid:sha256_file(runs/rid/"manifest.json") for rid in run_ids}
+    from bfbt.reports import quick as quick_renderer
+    from bfbt.application import quick_reports as quick_builder
+    from bfbt.reports.matrix_workbench import renderer_identity
+    identity={"summary_sha256":sha256_file(summary_path),"matrix_manifests":matrix_hashes,
+              "builder_sha256":sha256_file(Path(__file__)),"quick_renderer_sha256":sha256_file(Path(quick_renderer.__file__)),
+              "quick_builder_sha256":sha256_file(Path(quick_builder.__file__))}
+    identity["matrix_renderer"] = renderer_identity()
+    final=output/("research-study-"+content_sha256(identity)[:24])
+    def paths(directory,quick):
+        return {"landing":directory/"report.html","landing_en":directory/"report.en.html","landing_zh_cn":directory/"report.zh-CN.html",
+            "quick_research":quick,"quick_research_en":variant_path(quick,"en"),"quick_research_zh_cn":variant_path(quick,"zh-CN"),
+            "fast_matrix":directory/"fast_matrix.html","fast_matrix_en":directory/"fast_matrix.en.html","fast_matrix_zh_cn":directory/"fast_matrix.zh-CN.html"}
+    if final.exists():
+        record=json.loads((final/"manifest.json").read_text());verify_inventory(final,record["files"])
+        if record["identity"]!=identity:raise ResearchStudyReportError("STUDY_REPORT_IDENTITY_CONFLICT")
+        return paths(final,final/record["quick_relative"])
+    output.mkdir(parents=True,exist_ok=True);stage=Path(tempfile.mkdtemp(prefix=".study-report-",dir=output))
+    try:
+        published=publish_quick_reports(root,stage/"quick",allow_write=True)
+        quick=Path(published["report"]);quick_relative=quick.relative_to(stage).as_posix()
+        write_html_variants(stage/"fast_matrix.html",_matrix_report(summary))
+        if run_ids:_rebuild_run_reports(summary,stage,runs)
+        write_json(stage/"summary.json",summary)
+        body=f"""<section class="panel"><p>快速筛选与组合模拟已经拆分。先在快速研究索引中筛选因子，只把保留候选送入 Fast Matrix；本页不再混放两阶段明细。</p>
+<div class="cards"><a class="nav-card" href="{html.escape(quick_relative)}"><strong>快速研究层</strong><span>Rank IC、分位差、覆盖率和 Rank 换手</span></a>
 <a class="nav-card" href="fast_matrix.html"><strong>Fast Matrix</strong><span>组合净值、回撤、成本、换手与单 run 详情</span></a>
 <a class="nav-card" href="summary.json"><strong>机器可读汇总</strong><span>供批处理、二次分析和精确复现使用</span></a></div></section>"""
-    write_html_variants(
-        landing,
-        _page(str(summary["study_id"]), "RESEARCH WORKFLOW", body),
-    )
-    return {
-        "landing": landing,
-        "landing_en": variant_path(landing, "en"),
-        "landing_zh_cn": variant_path(landing, "zh-CN"),
-        "quick_research": quick,
-        "quick_research_en": variant_path(quick, "en"),
-        "quick_research_zh_cn": variant_path(quick, "zh-CN"),
-        "fast_matrix": matrix,
-        "fast_matrix_en": variant_path(matrix, "en"),
-        "fast_matrix_zh_cn": variant_path(matrix, "zh-CN"),
-    }
+        write_html_variants(stage/"report.html",_page(str(summary["study_id"]),"RESEARCH WORKFLOW",body))
+        if sha256_file(summary_path)!=identity["summary_sha256"] or any(sha256_file(runs/rid/"manifest.json")!=sha for rid,sha in matrix_hashes.items()):
+            raise ResearchStudyReportError("STUDY_SOURCE_CHANGED_DURING_RENDER")
+        write_json(stage/"manifest.json",{"schema_version":"research-study-report/v2","identity":identity,"quick_relative":quick_relative,"files":inventory(stage)})
+        os.rename(stage,final)
+    except Exception:shutil.rmtree(stage,ignore_errors=True);raise
+    return paths(final,final/quick_relative)
 
 
-def render_quick_only_study_report(study_root: Path) -> Path:
-    """Render a searchable quick-research report from a flat result catalog."""
-
-    root = study_root.resolve()
-    path = root / "summary.json"
-    try:
-        summary = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ResearchStudyReportError(f"cannot read study summary: {path}") from exc
-    if summary.get("status") != "succeeded" or not isinstance(summary.get("results"), list):
-        raise ResearchStudyReportError("quick-only summary must be succeeded with results")
-
-    study_id = str(summary["study_id"])
-    rows: list[str] = []
-    periods: set[str] = set()
-    intervals: set[str] = set()
-    factors: set[str] = set()
-    horizons: set[str] = set()
-    for result in summary["results"]:
-        period = str(result["period"])
-        interval = str(result["bar_interval"])
-        factor = str(result["factor_code"])
-        horizon = f"{result['horizon_bars']} bars"
-        periods.add(period)
-        intervals.add(interval)
-        factors.add(factor)
-        horizons.add(horizon)
-        key = f"{study_id}|{period}|{interval}|{factor}|{result['horizon_bars']}"
-        search = " ".join((key, period, interval, factor, horizon)).lower()
-        cells = "".join((
-            _key_cell(key), _cell(period), _cell(str(result["role"])),
-            _cell(interval), _cell(factor), _cell(horizon),
-            _cell(result["mean_rank_ic"], numeric=True, display=_number(result["mean_rank_ic"], 4)),
-            _cell(result["rank_ic_ir"], numeric=True, display=_number(result["rank_ic_ir"], 3)),
-            _cell(result["q5_minus_q1"], numeric=True, display=_pct(result["q5_minus_q1"])),
-            _cell(result["factor_coverage"], numeric=True, display=_pct(result["factor_coverage"])),
-            _cell(result["mean_rank_turnover"], numeric=True, display=_pct(result["mean_rank_turnover"])),
-            _cell(result["rank_ic_positive_fraction"], numeric=True, display=_pct(result["rank_ic_positive_fraction"])),
-            _cell(result["timestamps"], numeric=True, display=f"{int(result['timestamps']):,}"),
-        ))
-        rows.append(
-            f"<tr data-search='{html.escape(search)}' data-period='{html.escape(period)}' "
-            f"data-interval='{html.escape(interval)}' data-factor='{html.escape(factor)}' "
-            f"data-horizon='{html.escape(horizon)}'>{cells}</tr>"
-        )
-    toolbar = (
-        "<div class='toolbar'><input id='q' placeholder='搜索索引键、区间、K线、因子或预测根数…'>"
-        + _select("period", periods, "区间")
-        + _select("interval", intervals, "K线")
-        + _select("factor", factors, "因子")
-        + _select("horizon", horizons, "预测根数")
-        + "</div>"
-    )
-    headers = (
-        "<th>索引键</th><th>区间</th><th>用途</th><th>K线</th><th>因子</th><th>预测</th>"
-        "<th data-type='number' title='因子原始排序与未来收益排序的截面 Spearman 相关系数'>Rank IC</th>"
-        "<th data-type='number' title='Rank IC 均值除以其时序标准差'>Rank IC IR</th>"
-        "<th data-type='number' title='因子最高五分位平均未来收益减最低五分位'>Q5-Q1</th>"
-        "<th data-type='number'>覆盖率</th><th data-type='number'>Rank 换手</th>"
-        "<th data-type='number'>Rank IC 为正比例</th><th data-type='number'>有效时点</th>"
-    )
-    contract = html.escape(json.dumps(summary.get("contract", {}), ensure_ascii=False, sort_keys=True))
-    body = f"""<section class="panel"><p>本报告只做快速研究：不模拟账户、不扣手续费和滑点。所有窗口与预测长度均按当前 K 线的根数解释。</p>
-<div class="legend"><strong>未见区间隔离：</strong>7 月标记为未见集；公式、参数、K 线级别和预测根数在读取 7 月结果前冻结。快速研究层只使用一套连续因子历史口径，不重复计算分段冷启动版本。Alpha40 默认使用 quote_volume，另列 base_volume 对照。</div>
-<p class="muted">冻结合同：<code>{contract}</code></p>{toolbar}
-<div class="table-wrap"><table id="results"><thead><tr>{headers}</tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>"""
-    report = root / "quick_research.html"
-    write_html_variants(
-        report,
-        _page(
-            str(summary.get("title", study_id)),
-            "GTJA191 QUICK RESEARCH",
-            body,
-            script=_filter_script(("period", "interval", "factor", "horizon")),
-        ),
-    )
-    return report
+def render_quick_only_study_report(study_root: Path, *, output_root: Path | None = None) -> Path:
+    """Compatibility producer; the standard generic renderer owns all HTML."""
+    from bfbt.application.quick_reports import publish_quick_reports
+    root=study_root.resolve()
+    published=publish_quick_reports(root,output_root or root.parent/"reports",allow_write=True)
+    return Path(published["report"])

@@ -40,17 +40,22 @@ def _summary(returns: pl.LazyFrame) -> dict[str, object]:
     missing = required - set(returns.collect_schema().names())
     if missing:
         raise MetricsError(f"return ledger is missing columns: {sorted(missing)}")
+    isolated = {"starting_equity", "bankruptcy_offset", "liquidation_fee_cost"}.issubset(
+        returns.collect_schema().names()
+    )
+    if isolated:
+        required.add("starting_equity")
+    first_base = pl.col("starting_equity") if isolated else pl.col("equity") / (1.0 + pl.col("net_return"))
     ordered = returns.select(sorted(required)).sort("timestamp")
     checked = ordered.with_columns(
         pl.col("timestamp").shift(1).alias("_previous_timestamp"),
         pl.col("equity").shift(1).alias("_previous_equity"),
     ).with_columns(
         pl.when(pl.col("_previous_equity").is_null())
-        .then(pl.col("equity") / (1.0 + pl.col("net_return")))
+        .then(first_base)
         .otherwise(pl.col("_previous_equity"))
         .alias("_compound_base"),
-        (pl.col("equity") / (1.0 + pl.col("net_return")))
-        .first()
+        first_base.first()
         .alias("_initial_equity"),
     ).with_columns(
         (
@@ -73,12 +78,20 @@ def _summary(returns: pl.LazyFrame) -> dict[str, object]:
             pl.col("net_return").is_null()
             | pl.col("net_return").is_finite().not_()
         ).any().alias("bad_return"),
-        (pl.col("net_return") <= -1.0).any().alias("return_below_floor"),
+        ((pl.col("net_return") < -1.0) | ((pl.col("net_return") == -1.0)
+            & ((pl.col("equity") != 0) | pl.lit(not isolated)))).any().alias("return_below_floor"),
         (
             pl.col("equity").is_null()
             | pl.col("equity").is_finite().not_()
         ).any().alias("bad_equity"),
-        (pl.col("equity") <= 0.0).any().alias("nonpositive_equity"),
+        ((pl.col("equity") < 0.0) | ((pl.col("equity") == 0.0)
+            & pl.lit(not isolated))).any().alias("nonpositive_equity"),
+        ((pl.col("starting_equity").is_null() | ~pl.col("starting_equity").is_finite()
+          | (pl.col("_initial_equity") <= 0)
+          | (pl.col("starting_equity") != pl.col("_compound_base"))
+          | ((pl.col("_compound_base") == 0) & ((pl.col("net_return") != 0) | (pl.col("equity") != 0)))
+          | ((pl.col("_compound_base") > 0) & (pl.col("equity") == 0) & (pl.col("net_return") != -1))
+        ).any() if isolated else pl.lit(False)).alias("bad_margin_path"),
         (
             (
                 (
@@ -130,7 +143,7 @@ def compute_performance_metrics(
         raise MetricsError("net returns must be finite and greater than -1")
     if bool(summary["bad_equity"]) or bool(summary["nonpositive_equity"]):
         raise MetricsError("equity must be positive and finite")
-    if bool(summary["compound_mismatch"]):
+    if bool(summary["compound_mismatch"]) or bool(summary["bad_margin_path"]):
         raise MetricsError("equity path does not compound from net_return")
     observations = int(summary["observations"])
     initial_equity = float(summary["initial_equity"])
@@ -138,7 +151,7 @@ def compute_performance_metrics(
     periods_per_year = SECONDS_PER_YEAR / duration_seconds(base_interval)
     total_return = ending_equity / initial_equity - 1.0
     exponent = periods_per_year / observations
-    annualized_log_return = exponent * log1p(total_return)
+    annualized_log_return = exponent * log1p(total_return) if total_return > -1 else float("-inf")
     annualized_return = (
         expm1(annualized_log_return)
         if annualized_log_return < 700

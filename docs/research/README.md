@@ -29,8 +29,8 @@
 - Fast Matrix 已评估结果必须有组合和执行身份；它不再只是“因子 × K 线”。
 - Fast Matrix 不设自动筛选规则或 `matrix-qualified` 状态；是否进入 Event 由用户看报告后
   人工决定。
-- Event 策略必须引用来源 Fast Matrix study、`fm-*` run 和人工决定；只有 Event/V2 可以
-  形成正式 `run_id`。
+- 在旧版 Matrix 晋级流程中，Event 策略须引用来源 Fast Matrix study、`fm-*` run 和人工决定。
+  [信号策略研究](../reference/strategy_research.zh-CN.md)可跳过固定 Matrix 基线，已有策略也可直接进入 Event。
 - 快速研究晋级记录绑定研究 ID、规则版本、数据合同和结果位置。
 
 ## 目录

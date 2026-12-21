@@ -500,12 +500,52 @@ def run_fast_matrix_batch(
     market_identity: str,
     mark_bars: pl.DataFrame | pl.LazyFrame | None = None,
     funding: pl.DataFrame | pl.LazyFrame | None = None,
+    funding_schedule: pl.DataFrame | pl.LazyFrame | None = None,
     max_candidates: int = 64,
     max_market_rows: int | None = None,
 ) -> MatrixBatchResult:
     """Run candidates jointly, recursing only at rebalance/funding boundaries."""
 
     started = perf_counter()
+    if config.matrix_missing_price is not None:
+        # The policy has pending execution boundaries outside rebalances. Use the
+        # same bounded causal kernel for each candidate; no A41 approximation.
+        from bfbt.engine.fast_matrix.kernel import run_fast_matrix
+        from bfbt.engine.fast_matrix.chunked import run_fast_matrix_chunked
+        if not candidates or len(candidates) > max_candidates:
+            raise MatrixExecutionError("candidate count exceeds batch budget")
+        from bfbt.config.durations import duration_seconds
+        ticks=(config.run.end-config.run.start).total_seconds()/duration_seconds(config.risk.evaluation_interval)
+        disk_storage=config.matrix_missing_price.audit_storage is not None
+        if not disk_storage and ticks*len(candidates)>config.matrix_missing_price.max_output_rows:
+            raise MatrixExecutionError("whole batch output row budget exceeded")
+        results = {}
+        audit_rows = audit_bytes = fill_rows = 0
+        for name in sorted(candidates):
+            kwargs = dict(config=config, market_identity=f"{market_identity}:{name}",
+                          mark_bars=mark_bars, funding=funding, funding_schedule=funding_schedule)
+            if disk_storage:kwargs['storage_disk_budget_mb']=config.matrix_missing_price.audit_storage.disk_budget_mb;kwargs['storage_reserved_bytes']=sum(r.diagnostics.get('allocated_workspace_bytes',r.diagnostics.get('storage_bytes',0)) for r in results.values())
+            if config.performance.mode == "chunked":
+                source = trade_bars.lazy() if isinstance(trade_bars, pl.DataFrame) else trade_bars
+                results[name] = run_fast_matrix_chunked(candidates[name], source, **kwargs)
+            else:
+                results[name] = run_fast_matrix(candidates[name], trade_bars,
+                                                max_market_rows=max_market_rows, **kwargs)
+            if disk_storage:
+                if results[name].missing_price_summary['technical_status']!='succeeded':
+                    from bfbt.engine.fast_matrix.partitioned import MatrixCapacityPause
+                    raise MatrixCapacityPause('batch_candidate_paused',results[name].diagnostics['workspace'],{'completed':list(results)[:-1],'not_run':sorted(set(candidates)-set(results))})
+                continue
+            audit_rows += results[name].gap_audit.height
+            audit_bytes += results[name].missing_price_summary['audit_bytes']
+            fill_rows += results[name].rebalance_summary.height
+            if (audit_rows>config.matrix_missing_price.max_audit_rows
+                or audit_bytes>config.matrix_missing_price.max_audit_mb*1024**2
+                or fill_rows>config.matrix_missing_price.max_output_rows):
+                raise MatrixExecutionError("whole batch audit/fill budget exceeded")
+        return MatrixBatchResult(results, {"candidate_count": len(results),
+            "execution_mode": "serial_versioned_gap_policy", "shared_market_loads": 0,
+            "qualification": "A41 shared-boundary acceleration is for strict legacy policy"})
     if not candidates or len(candidates) > max_candidates:
         raise MatrixExecutionError(
             f"candidate count must be within 1..{max_candidates}"
